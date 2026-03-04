@@ -1,121 +1,108 @@
 #pragma once
 
-//=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
-//-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
-//=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
-// Typedefs.
-
-typedef signed char int8_t;
-typedef unsigned char uint8_t;
-typedef signed short int16_t;
-typedef unsigned short uint16_t;
-typedef signed int int32_t;
-typedef unsigned int uint32_t;
-typedef signed long int64_t;
-typedef unsigned long uint64_t;
-typedef int32_t intptr_t;
-typedef uint32_t uintptr_t;
+//
+// DEPENDENCIES
+//
 
 
-//=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
-//-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
-//=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
-// Defines.
-
-// #define CONSOLE_DISABLED
-
-#define NULL 0
-
-#define invertMacro(b31,b30,b29,b28,b27,b26,b25,b24,b23,b22,b21,b20,b19,b18,b17,b16,b15,b14,b13,b12,b11,b10,b09,b08,b07,b06,b05,b04,b03,b02,b01,b00) b00,b01,b02,b03,b04,b05,b06,b07,b08,b09,b10,b11,b12,b13,b14,b15,b16,b17,b18,b19,b20,b21,b22,b23,b24,b25,b26,b27,b28,b29,b30,b31
-
-#define invertMacro16(b15,b14,b13,b12,b11,b10,b09,b08,b07,b06,b05,b04,b03,b02,b01,b00) b00,b01,b02,b03,b04,b05,b06,b07,b08,b09,b10,b11,b12,b13,b14,b15
-
-#define invertMacro8(b07,b06,b05,b04,b03,b02,b01,b00) b00,b01,b02,b03,b04,b05,b06,b07
+//
+// FORWARD DECLARATIONS
+//
 
 
-//=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
-//-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
-//=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
-// Structures.
+//
+// ENUMS
+//
 
-struct myBits
+typedef enum enumOfHwnds : int // To keep track of all window handles.
 {
-	uint32_t b00 : 1;
-	uint32_t b01 : 1;
-	uint32_t b02 : 1;
-	uint32_t b03 : 1;
-	uint32_t b04 : 1;
-	uint32_t b05 : 1;
-	uint32_t b06 : 1;
-	uint32_t b07 : 1;
-	uint32_t b08 : 1;
-	uint32_t b09 : 1;
-	uint32_t b10 : 1;
-	uint32_t b11 : 1;
-	uint32_t b12 : 1;
-	uint32_t b13 : 1;
-	uint32_t b14 : 1;
-	uint32_t b15 : 1;
-	uint32_t b16 : 1;
-	uint32_t b17 : 1;
-	uint32_t b18 : 1;
-	uint32_t b19 : 1;
-	uint32_t b20 : 1;
-	uint32_t b21 : 1;
-	uint32_t b22 : 1;
-	uint32_t b23 : 1;
-	uint32_t b24 : 1;
-	uint32_t b25 : 1;
-	uint32_t b26 : 1;
-	uint32_t b27 : 1;
-	uint32_t b28 : 1;
-	uint32_t b29 : 1;
-	uint32_t b30 : 1;
-	uint32_t b31 : 1;
-};
+    mainWindow,
 
-struct myBits16
-{
-	uint16_t b00 : 1;
-	uint16_t b01 : 1;
-	uint16_t b02 : 1;
-	uint16_t b03 : 1;
-	uint16_t b04 : 1;
-	uint16_t b05 : 1;
-	uint16_t b06 : 1;
-	uint16_t b07 : 1;
-	uint16_t b08 : 1;
-	uint16_t b09 : 1;
-	uint16_t b10 : 1;
-	uint16_t b11 : 1;
-	uint16_t b12 : 1;
-	uint16_t b13 : 1;
-	uint16_t b14 : 1;
-	uint16_t b15 : 1;
-};
+    staticStart,
+        staticInputSpacerLine   = staticStart, // Fix index
+        staticInputSpacerText,
+        staticOutputSpacerLine,
+        staticOutputSpacerText,
+        staticOutFileSpacerLine,
+        staticOutFileSpacerText,
+        staticSettingsSpacerLine,
+        staticSettingsSpacerText,
+        staticFilenameBorder,
+        staticFilenameBkgnd,
+        staticPathStripBorder,
+        staticPathStripBkgnd,
+        staticOutDirBorder,
+        staticOutDirBkgnd,
+    staticEnd,
 
-struct myBits8
-{
-	uint8_t b00 : 1;
-	uint8_t b01 : 1;
-	uint8_t b02 : 1;
-	uint8_t b03 : 1;
-	uint8_t b04 : 1;
-	uint8_t b05 : 1;
-	uint8_t b06 : 1;
-	uint8_t b07 : 1;
-};
+    richEditStart               = staticEnd, // Fix index
+        richEditInput           = staticEnd, // Fix index
+        richEditOutput,
+        richEditConsole,
+    richEditEnd,
 
-//=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
-//-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
-//=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
-// Variables.
+    radioButtonStart            = richEditEnd, // Fix index
+        radioButtonHTML         = richEditEnd, // Fix index
+        radioButtonCSS,
+        radioButtonJS,
+        radioButtonAutodetect,
+        radioButtonNoOutFile,
+        radioButtonOutFileStrip,
+        radioButtonOutFilePath,
+    radioButtonEnd,
+
+    buttonStart                 = radioButtonEnd, // Fix index
+        buttonFiles             = radioButtonEnd, // Fix index
+        buttonOutDir,
+        buttonLoad,
+        buttonSave,
+        buttonGo,
+    buttonEnd,
+
+    checkboxStart               = buttonEnd, // Fix index
+        checkboxFallbackToPrev   = buttonEnd, // Fix index
+        checkboxMangle,
+        checkboxRandomMangle,
+        checkboxFilename,
+    checkboxEnd,
+
+    editStart                   = checkboxEnd, // Fix index
+        editFilename            = checkboxEnd, // Fix index
+        editPathStrip,
+        editOutDir,
+    editEnd,
+    
+    // This must always be last. It tells us the size of the array.
+    countOfHwnd                 = editEnd // Fix index
+} enumOfHwnds;
+
+static_assert(staticStart       == mainWindow + 1, "ERROR: Mangled enum, detected gap after mainWindow");
+static_assert(richEditStart     == staticEnd,      "ERROR: Mangled enum, detected gap between Static and RichEdit");
+static_assert(radioButtonStart  == richEditEnd,    "ERROR: Mangled enum, detected gap between RichEdit and RadioButton");
+static_assert(buttonStart       == radioButtonEnd, "ERROR: Mangled enum, detected gap between RadioButton and Button");
+static_assert(checkboxStart     == buttonEnd,      "ERROR: Mangled enum, detected gap between Button and Checkbox");
+static_assert(editStart         == checkboxEnd,    "ERROR: Mangled enum, detected gap between Checkbox and Edit");
+static_assert(countOfHwnd       == editEnd,        "ERROR: Mangled enum, detected gap between Edit and Count");
+
+//
+// CONFIGURATION CONSTANTS
+//
+
+static constexpr char MAIN_WINDOW_NAME[] = "WinRepoToPrompt";
+
+//
+// TYPEDEFS
+//
 
 
-//=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
-//-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
-//=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
-// Functions.
+//
+// STRUCTS
+//
+
+
+//
+// FUNCTION PROTOTYPES
+//
 
 int main(void);
 void loop(void);

@@ -5,8 +5,14 @@
 // --------------------------------------------------------------------------------------------------
 // Includes.
 
-#include "common.h"
+#include <stdint.h>
 #include "vectorTable.h"
+#include "system_init.h"
+#include "debug_rtt.h"
+#include "ethernet.h"
+#include "i2c.h"
+#include "interrupts.h" // For millis only.
+#include "main.h"
 
 
 // --------------------------------------------------------------------------------------------------
@@ -93,8 +99,7 @@ void loop()
 	// ==============================================================================================
 	// PORT->        offset: OUTTGL
 	// 0x41008080U           0x1CU
-	//                                                                | Non-initialized designators become "0"
-	(*(volatile uint32_t*)0x4100809CU) = *(uint32_t*)&(struct myBits) { .b12 = 1 };
+	(*(volatile uint32_t*)0x4100809CU) = 1 << 12;
 
 	intervalMillis = millis + 1000;		
 
@@ -105,8 +110,7 @@ void loop()
 	// ==============================================================================================
 	// PORT->        offset: OUTTGL
 	// 0x41008080U           0x1CU
-	//                                                                | Non-initialized designators become "0"
-	(*(volatile uint32_t*)0x4100809CU) = *(uint32_t*)&(struct myBits) { .b12 = 1 };
+	(*(volatile uint32_t*)0x4100809CU) = 1 << 12;
 
 	timeForUpdatingIP--; // Loops to 255 eventually
 

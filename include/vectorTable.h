@@ -1,5 +1,22 @@
 #pragma once
 
+//
+// DEPENDENCIES
+//
+
+
+//
+// FORWARD DECLARATIONS
+//
+
+int main(void);
+void dummyHandler(void);
+void sysTick(void);
+void interruptI2CAMATCH(void);
+void interruptI2CDRDY(void);
+void interruptI2CPREC(void);
+void interruptGMAC(void);
+
 // ============================================================================================================
 // Microchip ATSAME53J19A Cortex M4 MCU
 // ============================================================================================================
@@ -8,6 +25,19 @@
 //-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
 //=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
 // Vector table. Assignment of handler functions.
+
+#include "system_init.h"
+
+#pragma once
+
+//
+// DEPENDENCIES
+//
+
+
+//
+// FORWARD DECLARATIONS
+//
 
 __attribute__ ((section(".vectors")))
 const void* exception_table[170] = {

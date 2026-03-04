@@ -97,7 +97,7 @@ void console(const char* s)
 {
   #ifndef CONSOLE_DISABLED
   // Prevent crashing on NULL pointer
-  if (s == NULL) { return; }
+  if (s == nullptr) { return; }
 
   // Calculate the length of the string
   uint32_t len = 0;

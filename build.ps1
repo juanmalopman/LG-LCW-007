@@ -1,4 +1,32 @@
-# --- Function to check for command success ---
+param (
+    [switch]$Debug,
+    [switch]$Release,[switch]$Clean,
+    [switch]$CleanOnly,
+    [switch]$Rebuild,[switch]$HeadersOnly,
+    [switch]$Program
+)
+
+# --- Define the escape character for colors ---
+$esc = [char]27
+
+# --- Configuration Resolution ---
+# Default to Debug if Release is not specified
+$ConfigName = if ($Release) { "Release" } else { "Debug" }
+
+# Map Actions
+if ($Rebuild) { $Clean = $true }
+if ($CleanOnly) { $Clean = $true }
+
+# --- Path Setup ---
+$BuildDir = "build\$ConfigName"
+$ObjDir   = "$BuildDir\obj"
+$BinDir   = "$BuildDir\bin"
+
+$FirmwareElf = "$BinDir\my_firmware.elf"
+$FirmwareBin = "$BinDir\my_firmware.bin"
+$FirmwareMap = "$BinDir\my_firmware.map"
+
+# --- Helper Function ---
 function Check-Success {
     if ($LASTEXITCODE -ne 0) {
         Write-Host "$esc[91mBuild failed!$esc[0m"
@@ -6,124 +34,174 @@ function Check-Success {
     }
 }
 
-# --- Dynamic Linker Script Discovery ---
-# Define the escape character. [char]27 is the ASCII code for ESCAPE.
-$esc = [char]27
-Write-Host "$esc[94m[CONFIG]$esc[0m"
-Write-Host "  Finding linker script..."
+# ==========================================
+# 1. CLEANING
+# ==========================================
+if ($Clean) {
+    Write-Host "$esc[94m[CLEANING]$esc[0m Removing $BuildDir..."
+    if (Test-Path $BuildDir) { Remove-Item -Recurse -Force $BuildDir }
+    if ($CleanOnly) { 
+        Write-Host "$esc[32mClean complete.$esc[0m"
+        exit 0 
+    }
+}
 
-# 1. Search for all files ending in .ld inside the 'ld' directory
+# Create preserved directories safely (won't wipe existing contents)
+if (-not (Test-Path $ObjDir)) { New-Item -ItemType Directory -Path $ObjDir | Out-Null }
+if (-not (Test-Path $BinDir)) { New-Item -ItemType Directory -Path $BinDir | Out-Null }
+
+# ==========================================
+# 2. LINKER SCRIPT DISCOVERY
+# ==========================================
+Write-Host "$esc[94m[CONFIG]$esc[0m Setup..."
 $linkerFiles = Get-ChildItem -Path "ld" -Filter "*.ld"
-
-# 2. Check if the search returned zero files
-if ($linkerFiles.Count -eq 0) {
-    Write-Host "$esc[91mERROR:$esc[0m No linker script (.ld file) found in the /ld directory!"
-    exit 1 # Stop the script
-}
-
-# 3. Check if the search returned more than one file
-if ($linkerFiles.Count -gt 1) {
-    Write-Host "$esc[91mERROR:$esc[0m Found multiple linker scripts in the /ld directory. Please ensure only one exists."
-    $linkerFiles.FullName | ForEach-Object { Write-Host "  - $_" } # List the files it found
-    exit 1 # Stop the script
-}
-
-# 4. If we get here, we know there is exactly one file. Get its full path.
+if ($linkerFiles.Count -eq 0) { Write-Host "$esc[91mERROR:$esc[0m No .ld file found!"; exit 1 }
+if ($linkerFiles.Count -gt 1) { Write-Host "$esc[91mERROR:$esc[0m Multiple .ld files found!"; exit 1 }
 $LinkerScript = $linkerFiles.FullName
-Write-Host "  Using linker script: $LinkerScript"
 
-# --- Clean and Prepare ---
-Write-Host "$esc[94m[CLEANING]$esc[0m"
-if (Test-Path bin) { Remove-Item -Recurse -Force bin }
-if (Test-Path obj) { Remove-Item -Recurse -Force obj }
-New-Item -ItemType Directory -Name bin | Out-Null
-New-Item -ItemType Directory -Name obj | Out-Null
-
-# --- Compile ---
-Write-Host "$esc[94m[COMPILING]$esc[0m"
-# Excludes *.cpp and *.cc files natively by only filtering C and Assembly files
+# ==========================================
+# 3. COMPILING
+# ==========================================
+Write-Host "$esc[94m[COMPILING]$esc[0m Configuration: $ConfigName"
 $SourceFiles = Get-ChildItem -Path src -Include *.c, *.s, *.S -Recurse
 $ObjectFiles = @()
 
-foreach ($file in $SourceFiles)
-{
-    Write-Host "  Compiling $($file.Name)..."
-    $OutputFile = "obj/$($file.BaseName).o"
+foreach ($file in $SourceFiles) {
+    $OutputFile = "$ObjDir\$($file.BaseName).o"
     $ObjectFiles += $OutputFile
 
-    # 1. Define base compile arguments in an array
+    # --- Incremental Build Logic ---
+    # Since we preserve the folder, only compile if source is newer than object
+    if (Test-Path $OutputFile) {
+        $SrcTime = (Get-Item $file.FullName).LastWriteTime
+        $ObjTime = (Get-Item $OutputFile).LastWriteTime
+        if ($SrcTime -le $ObjTime -and -not $Rebuild) {
+            Write-Host "  $esc[90mSkipping $($file.Name) (up to date)$esc[0m"
+            continue
+        }
+    }
+
+    Write-Host "  Compiling $($file.Name)..."
+
     $CompileArgs = @(
         "-mcpu=cortex-m4",
         "-mthumb",
         "-mfloat-abi=hard",
         "-mfpu=fpv4-sp-d16",
-        "-c",
         "-I./include",
         "-I./dfp",
-        "-O2",
-        "-g",
         "-ffunction-sections",
         "-fdata-sections",
         "--specs=nosys.specs",
         "-fdiagnostics-color=always"
     )
 
-    # 2. Apply C23 Standard and enforce C-only (no C++)
-    # We apply this ONLY to .c files. Applying C-standards to Assembly (.s/.S) causes compiler errors.
-    if ($file.Extension -eq ".c") {
-        $CompileArgs += @(
-            "-std=c23",   # Compile using the C23 Standard
-            "-x", "c"     # Explicitly tell GCC to treat the file as C only, forbidding C++
-        )
+    # Configuration specific flags
+    if ($Debug) {
+        $CompileArgs += @("-O0", "-g3")
+    } else {
+        $CompileArgs += @("-O2") # Release optimizations
     }
 
-    # 3. Add Output and Input files to the end of the argument list
+    # Headers Only vs Full Compile
+    if ($HeadersOnly) {
+        $CompileArgs += "-fsyntax-only"
+    } else {
+        $CompileArgs += "-c"
+    }
+
+    # Language enforcements
+    if ($file.Extension -eq ".c") {
+        $CompileArgs += @("-std=c23", "-x", "c")
+    }
+
     $CompileArgs += @("-o", $OutputFile, $file.FullName)
 
-    # 4. "Splat" the arguments to the command
     arm-none-eabi-gcc @CompileArgs
     Check-Success
 }
 
-# --- Link ---
-Write-Host "$esc[94m[LINKING]$esc[0m"
+# If Headers Only was requested, we stop here.
+if ($HeadersOnly) {
+    Write-Host "$esc[32mSyntax check (Headers Only) complete.$esc[0m"
+    exit 0
+}
 
-# 1. Define all linker arguments in an array.
+# ==========================================
+# 4. LINKING
+# ==========================================
+Write-Host "$esc[94m[LINKING]$esc[0m"
 $LinkArgs = @(
     "-mcpu=cortex-m4",
     "-mthumb",
     "-mfloat-abi=hard",
     "-mfpu=fpv4-sp-d16",
     "--specs=nosys.specs",
-    "-Wl,-Map=bin/my_firmware.map,--cref",
+    "-Wl,-Map=$FirmwareMap,--cref",
     "-Wl,--gc-sections",
     "-nostartfiles",
     "-T", $LinkerScript,
     $ObjectFiles,
-    "-o", "bin/my_firmware.elf"
+    "-o", $FirmwareElf
 )
 
-# 2. "Splat" the arguments to the linker command
-# Because we are using 'gcc' rather than 'g++', the C++ standard library will NOT be linked
 arm-none-eabi-gcc @LinkArgs
 Check-Success
 
-# --- Create Binary ---
+# ==========================================
+# 5. CREATING BINARY
+# ==========================================
 Write-Host "$esc[94m[CREATING BINARY]$esc[0m"
-
-$ObjcopyArgs = @(
-    "-O", "binary",
-    "bin/my_firmware.elf",
-    "bin/my_firmware.bin"
-)
+$ObjcopyArgs = @("-O", "binary", $FirmwareElf, $FirmwareBin)
 arm-none-eabi-objcopy @ObjcopyArgs
 Check-Success
 
-# --- Cleanup ---
-Write-Host "$esc[94m[CLEANING UP]$esc[0m"
-if (Test-Path -Path obj) {
-    Remove-Item -Recurse -Force obj
-}
+Write-Host "$esc[32mBuild successful! Output: $BinDir$esc[0m"
 
-Write-Host ""
-Write-Host "$esc[32mBuild successful!$esc"
+# ==========================================
+# 6. PROGRAMMING (Flashing)
+# ==========================================
+if ($Program) {
+    Write-Host "$esc[94m[PROGRAMMING]$esc[0m Flashing to board via J-Link..."
+
+    # 1. Define J-Link connection parameters
+    $Device = "ATSAME53J20A"
+    $Interface = "SWD"
+    $Speed = "1000"
+    
+    # J-Link `loadfile` commands prefer absolute paths with forward slashes
+    $ElfAbsPath = (Get-Item $FirmwareElf).FullName -replace '\\', '/'
+    $JLinkScript = "$BinDir\flash.jlink"
+
+    # 2. Dynamically generate the J-Link Commander script
+    # Note: 'h' halts the CPU (good practice before flashing), 'q' quits so the script doesn't hang
+    @"
+h
+loadfile $ElfAbsPath
+r
+g
+q
+"@ | Out-File -FilePath $JLinkScript -Encoding ASCII
+
+    # 3. Define the arguments for JLink.exe
+    $JLinkArgs = @(
+        "-device", $Device,
+        "-if", $Interface,
+        "-speed", $Speed,
+        "-autoconnect", "1",
+        "-NoGui", "1",
+        "-CommanderScript", $JLinkScript
+    )
+
+    # 4. Execute J-Link (Assumes JLink.exe is in your system PATH)
+    Write-Host "  Executing J-Link Commander..."
+    
+    # We use '&' to tell PowerShell to invoke the command, 
+    # and we pipe the output to strip out the backspace (\x08) characters
+    & JLink.exe @JLinkArgs 2>&1 | ForEach-Object { $_.ToString() -replace "[\x08]", "" }
+    
+    # JLink.exe correctly sets $LASTEXITCODE to 0 on success, so our helper function works perfectly
+    Check-Success
+
+    Write-Host "$esc[32mProgramming successful!$esc"
+}
