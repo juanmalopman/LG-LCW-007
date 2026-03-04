@@ -41,6 +41,7 @@ New-Item -ItemType Directory -Name obj | Out-Null
 
 # --- Compile ---
 Write-Host "$esc[94m[COMPILING]$esc[0m"
+# Excludes *.cpp and *.cc files natively by only filtering C and Assembly files
 $SourceFiles = Get-ChildItem -Path src -Include *.c, *.s, *.S -Recurse
 $ObjectFiles = @()
 
@@ -50,7 +51,7 @@ foreach ($file in $SourceFiles)
     $OutputFile = "obj/$($file.BaseName).o"
     $ObjectFiles += $OutputFile
 
-    # 1. Define all compile arguments in an array
+    # 1. Define base compile arguments in an array
     $CompileArgs = @(
         "-mcpu=cortex-m4",
         "-mthumb",
@@ -64,12 +65,22 @@ foreach ($file in $SourceFiles)
         "-ffunction-sections",
         "-fdata-sections",
         "--specs=nosys.specs",
-        "-fdiagnostics-color=always",
-        "-o", $OutputFile,   # The parameter and its value are separate items
-        $file.FullName      # The input source file
+        "-fdiagnostics-color=always"
     )
 
-    # 2. "Splat" the arguments to the command
+    # 2. Apply C23 Standard and enforce C-only (no C++)
+    # We apply this ONLY to .c files. Applying C-standards to Assembly (.s/.S) causes compiler errors.
+    if ($file.Extension -eq ".c") {
+        $CompileArgs += @(
+            "-std=c23",   # Compile using the C23 Standard
+            "-x", "c"     # Explicitly tell GCC to treat the file as C only, forbidding C++
+        )
+    }
+
+    # 3. Add Output and Input files to the end of the argument list
+    $CompileArgs += @("-o", $OutputFile, $file.FullName)
+
+    # 4. "Splat" the arguments to the command
     arm-none-eabi-gcc @CompileArgs
     Check-Success
 }
@@ -84,20 +95,16 @@ $LinkArgs = @(
     "-mfloat-abi=hard",
     "-mfpu=fpv4-sp-d16",
     "--specs=nosys.specs",
-    # Note how the comma-separated arguments are now just simple strings.
-    # No quotes are needed because PowerShell doesn't parse them here.
     "-Wl,-Map=bin/my_firmware.map,--cref",
     "-Wl,--gc-sections",
     "-nostartfiles",
     "-T", $LinkerScript,
-    # This is the most elegant part:
-    # We add the entire array of object files directly.
-    # Splatting will expand it into "obj/file1.o obj/file2.o ..."
     $ObjectFiles,
     "-o", "bin/my_firmware.elf"
 )
 
 # 2. "Splat" the arguments to the linker command
+# Because we are using 'gcc' rather than 'g++', the C++ standard library will NOT be linked
 arm-none-eabi-gcc @LinkArgs
 Check-Success
 
@@ -119,5 +126,4 @@ if (Test-Path -Path obj) {
 }
 
 Write-Host ""
-Write-Host "$esc[32mBuild successful!$esc[0m"
-Write-Host "Output files are in the /bin directory."
+Write-Host "$esc[32mBuild successful!$esc"

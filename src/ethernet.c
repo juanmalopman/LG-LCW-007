@@ -998,7 +998,7 @@ void processPacketTCP()
 
                 payloadStartIndex += (i + 1);
 
-                for (uint16_t j; payloadStartIndex < receivedTcpPayloadLength && j < sizeof(password); payloadStartIndex++ j++)
+                for (uint16_t j; payloadStartIndex < receivedTcpPayloadLength && j < sizeof(password); payloadStartIndex++, j++)
                 {
                 	if (password[j] != rxBuffer[payloadStartIndex])
                 	{
