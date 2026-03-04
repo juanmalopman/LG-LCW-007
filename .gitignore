@@ -1,0 +1,34 @@
+#Ignore the header file with passwords and sensitive info.
+secrets.h
+
+# By file extension.
+*.d
+*.obj
+*.pdb
+*.user
+*.aps
+*.idb
+*.a
+*.o
+*.elf
+*.bin
+*.hex
+*.map
+
+# CMake Build Folders.
+build/
+out/
+
+# In case someone uses VS or VSCode.
+.vs/
+.vscode/
+
+# Output Binaries.
+bin/
+
+# Custom folder to ignore.
+local/
+
+# Ignore contents of the temp tests folder.
+/tests/integration/temp/*
+!/tests/integration/temp/.gitkeep
