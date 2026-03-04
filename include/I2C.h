@@ -32,4 +32,3 @@ void sendLightsUpdateI2C();
 void interruptI2CAMATCH();
 void interruptI2CDRDY();
 void interruptI2CPREC();
-static int8_t writeByteI2C(uint8_t);

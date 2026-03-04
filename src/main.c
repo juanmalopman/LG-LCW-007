@@ -1,12 +1,10 @@
 
-// --------------------------------------------------------------------------------------------------
-// --------------------------------------------------------------------------------------------------
-// --------------------------------------------------------------------------------------------------
-// --------------------------------------------------------------------------------------------------
-// Includes.
+//
+// DEPENDENCIES
+//
 
-#include <stdint.h>
-#include "vectorTable.h"
+#include "framework.h"
+#include "vector_table.h"
 #include "system_init.h"
 #include "debug_rtt.h"
 #include "ethernet.h"
@@ -14,129 +12,76 @@
 #include "interrupts.h" // For millis only.
 #include "main.h"
 
+//
+// FORWARD DECLARATIONS
+//
 
-// --------------------------------------------------------------------------------------------------
-// --------------------------------------------------------------------------------------------------
-// --------------------------------------------------------------------------------------------------
-// --------------------------------------------------------------------------------------------------
-// void main(). Made by you to be in fact the Reset Handler and the very start of the program.
+static void internal_loop(void);
+static void internal_housekeeping(void);
 
-int main() // ResetHandler()
+//
+// FUNCTIONS
+//
+
+// No ResetHandler(). This is the very entry of the program.
+int main(void)
 {
-	// ==============================================================================================
-	// Initialize the SAM3 system.
-	// ==============================================================================================
+	setupMCU(); // Initialize the SAM3 system.
 
-	setupMCU();
+	setupSysTick(); // Configure SysTick for 1ms interrupts.
 
-	// ==============================================================================================
-	// Configure SysTick for 1ms interrupts.
-	// ==============================================================================================
+	setupGPIO(); // Turn on LED on pin 25.
 
-	setupSysTick();
+	setupRTT(); // Debugging console init.
 
-	// ==============================================================================================
-	// Turn on LED on pin 25.
-	// ==============================================================================================
+	setupGMAC(); // Set up GMAC.
 
-	setupGPIO();
+	checkLinkGMAC(); // Check for connectivity.
 
-	// ==============================================================================================
-	// Debugging console init.
-	// ==============================================================================================
+	setupI2C(); // Set up I2C.
 
-	setupRTT();
-	console("\n--------------------------\nJuan Manuel Lopez Manzano\nI2C-Lights-Controller (v3)\nFeb 2026\n--------------------------\n");
+	while(1) internal_loop();
+}
 
-	// ==============================================================================================
-	// Set up GMAC.
-	// ==============================================================================================
+// Infinite loop.
+static void internal_loop(void)
+{
+	static uint8_t update_ip_countdown = 10;
+	const uint32_t blink_interval = 1000;
+	const uint32_t blink_on_time = 4;
+	const uint32_t tcp_timeout = 50;
 
-	setupGMAC();
-	checkLinkGMAC();
 
-	// ==============================================================================================
-	// Set up I2C.
-	// ==============================================================================================
+	uint32_t start_time = millis;		
+	while((millis - start_time) < blink_on_time) { /* Wait */ }
 
-	setupI2C();
+	// 32.8.8 Data Output Value Toggle.
+	PORT_REGS->GROUP[1].PORT_OUTTGL = PORT_PB12; // LED pin toggle.
 
-	// ==============================================================================================
-	// Blink LED on pin 25.
-	// ==============================================================================================
+	start_time = millis;		
 
-	while(1)
-	{
-		loop();
-	}
+	while ((millis - start_time) < blink_interval)
+		/* TODO: Maybe don't leave the GMAC interrupt until there's a timeout or transactions have finished */
+		if ((millis - start_time) > tcp_timeout) /* Time to handle any TCP transaction closure */
+			internal_housekeeping();
 
-	// ==============================================================================================
-	// MCUs main should never return. They would execute garbage otherwise.
-	// ==============================================================================================
+	// 32.8.8 Data Output Value Toggle.
+	PORT_REGS->GROUP[1].PORT_OUTTGL = PORT_PB12; // LED pin toggle.
 
-	while(1) {}
+	if (!update_ip_countdown--) requestServerUpdate(); // Runs once per overflow.
 }
 
 
-// --------------------------------------------------------------------------------------------------
-// --------------------------------------------------------------------------------------------------
-// --------------------------------------------------------------------------------------------------
-// --------------------------------------------------------------------------------------------------
-// void loop()
-
-uint8_t point = 0;
-volatile uint32_t* INTFLAG = (uint32_t*)(0x40003000U + 0x18);
-uint8_t timeForUpdatingIP = 10;
-
-void loop()
-{
-	uint32_t intervalMillis = millis + 4;		
-
-	while( millis < intervalMillis ) { /* Wait */ workLoop(); }
-
-	// ==============================================================================================
-	// 32.8.8 Data Output Value Toggle
-	// ==============================================================================================
-	// PORT->        offset: OUTTGL
-	// 0x41008080U           0x1CU
-	(*(volatile uint32_t*)0x4100809CU) = 1 << 12;
-
-	intervalMillis = millis + 1000;		
-
-	while( millis < intervalMillis ) { /* Wait */ workLoop(); }
-
-	// ==============================================================================================
-	// 32.8.8 Data Output Value Toggle
-	// ==============================================================================================
-	// PORT->        offset: OUTTGL
-	// 0x41008080U           0x1CU
-	(*(volatile uint32_t*)0x4100809CU) = 1 << 12;
-
-	timeForUpdatingIP--; // Loops to 255 eventually
-
-	if (!timeForUpdatingIP)
-	{
-		requestServerUpdate();
-	}
-}
-
-
-// --------------------------------------------------------------------------------------------------
-// --------------------------------------------------------------------------------------------------
-// --------------------------------------------------------------------------------------------------
-// --------------------------------------------------------------------------------------------------
-// void workLoop()
-
-void workLoop()
+// Takes care of any I2C update to connected devices.
+static void internal_housekeeping(void)
 {
 	sendLightsUpdateI2C();
-	if (specialRequestGET == 1)
-	{
-		specialRequestGET = 0;
-		// Waiting time before messing with sequenceMCU numbers etc in case they are being used for any request that triggered specialRequestGET == 1.
-		uint32_t intervalMillis = millis + 100;
-		while( millis < intervalMillis ) { /* Wait */ workLoop(); }
-		console("\nDoing a special something...");
-		// Do something you want to test, triggered by the More button.
-	}
+
+	if (specialRequestGET != 1) return;
+	
+	specialRequestGET = 0;
+
+	console("\nExecuting \"More\" button triggered action...");
+
+	// Do something you want to test, triggered by the More button.
 }

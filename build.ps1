@@ -89,11 +89,13 @@ foreach ($file in $SourceFiles) {
         "-mfloat-abi=hard",
         "-mfpu=fpv4-sp-d16",
         "-I./include",
-        "-I./dfp",
+        "-I./registers/dfp",
+        "-I./registers/cmsis",
         "-ffunction-sections",
         "-fdata-sections",
         "--specs=nosys.specs",
-        "-fdiagnostics-color=always"
+        "-fdiagnostics-color=always",
+        "-Wunused"
     )
 
     # Configuration specific flags

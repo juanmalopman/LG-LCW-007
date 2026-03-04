@@ -5,7 +5,12 @@
 //=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
 // Includes.
 
+
+#define __SAME53J20A__
+
+
 #include <stdint.h>
+#include <sam.h>
 #include "main.h"
 #include "system_init.h"
 #include "critical_section.h"
