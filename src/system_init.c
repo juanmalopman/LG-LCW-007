@@ -1,326 +1,134 @@
 
-// --------------------------------------------------------------------------------------------------
-// --------------------------------------------------------------------------------------------------
-// --------------------------------------------------------------------------------------------------
-// --------------------------------------------------------------------------------------------------
-// Includes.
+//
+// DEPENDENCIES
+//
 
 #include "framework.h"
 
 
-// --------------------------------------------------------------------------------------------------
-// --------------------------------------------------------------------------------------------------
-// --------------------------------------------------------------------------------------------------
-// --------------------------------------------------------------------------------------------------
-// void setupMCU().
+//
+// FUNCTIONS
+//
 
-void setupMCU()
+static void internal_stop_dma(void)
 {
-	// ==============================================================================================
-	// Stop any DMA that would corrupt your RAM.
-	// ==============================================================================================
-
-	// ==============================================================================================
 	// 24.9.1 GMAC Network Control Register
-	// ==============================================================================================
-	// GMAC->        offset: NCR
-	// 0x42000800U           0x000U
-    (*(volatile uint32_t*)0x42000800U) = 0;
-    // Reset Value = 0x00000000
-    // Bit 3 – TXEN Transmit Enable = 0, disable the GMAC to stop transmitting data
-    // Bit 2 – RXEN Receive Enable = 0, disable the GMAC to stop receiveing data
+    GMAC_REGS->GMAC_NCR &= ~(GMAC_NCR_TXEN_Msk | GMAC_NCR_RXEN_Msk); // Stop tx and rx data in the GMAC.
 
-	// ==============================================================================================
 	// 24.9.12 GMAC Interrupt Disable Register
-	// ==============================================================================================
-	// GMAC->        offset: IDR
-	// 0x42000800U           0x02CU
-    (*(volatile uint32_t*)0x4200082CU) |= 0b00111111111111001111110011111111;
-    // 1 = 1: Disables the corresponding interrupt -> Disable all interrupts
-    // Bit 1 – RCOMP Receive Complete = 1, disable interrupt for when a frame has been stored in memory.
+    GMAC_REGS->GMAC_IDR = GMAC_IDR_Msk; // Disable all GMAC interrupts. Write only register.
+}
 
-	// ==============================================================================================
-	// Initialized variables need the RAM to be updated with the corresponding values stored in Flash.
-	// ==============================================================================================
+static void internal_setup_ram(void)
+{
+	// Copy initial values for the .data section from Flash to RAM.
+    const uint32_t *src = &start_data_flash;
+    uint32_t *dst 		= &start_data_ram;
 
-    uint32_t *source = &sourceInFlashOfInitializedVariablesValuesPointer; // Pointer to where the Flash section containing the RAM values begins
-    uint32_t *destination = &startOfInitializedVariablesPointer; // Pointer to where the soon to be initialized RAM .data section begins
-	
-	// While the pointer to the soon to be initialized variables in RAM hasn't reached the end of the section of initialized RAM variables
-    while (destination < &endOfInitializedVariablesPointer)
-	{
-		// Copy the value stored in Flash to the variable itself in RAM and increment both pointers to continue copying in the while loop
-        *destination++ = *source++;
+    while (dst < &end_data_ram)
+    {
+    	*dst = *src;
+    	dst++;
+    	src++;
     }
 
-	// ==============================================================================================
-	// Uninitialized variables need the RAM to be updated to have all 0 values.
-	// ==============================================================================================
+	// Variables in .bss section need zeroing out.
+    dst = &start_bss_ram;
 
-    destination = &startOfUninitializedVariablesPointer; // Pointer to where the uninitialized RAM .bss section begins
-	// While the pointer to the uninitialized variables in RAM hasn't reached the end of the section of uninitialized RAM variables
-    while (destination < &endOfUninitializedVariablesPointer)
+    while (dst < &end_bss_ram)
 	{
-		// Make each of the RAM values of uninitialized variables equal to 0 and increment the pointer to continue zeroing in the while loop
-        *destination++ = 0;
+        *dst = 0;
+        dst++;
     }
+}
 
-	// ==============================================================================================
-	// STEP 1: Configure NVM controller wait states to use for flash access for a 120MHz clock.
-	// ==============================================================================================
-
-	// ==============================================================================================
+static void internal_setup_flash(void)
+{
 	// 25.8.1 Control A
-	// ==============================================================================================
-	// NVMCTRL->     offset: CTRLA
-	// 0x41004000U           0x00U
-	//									   16  12  8   4   0
-	//									   |   |   |   |   |
-	(*(volatile uint32_t*)0x41004000U) &= 0b1111000011111111U;
-	(*(volatile uint32_t*)0x41004000U) |= 0b0000010100000000U;
-	// Bits 11:8 – RWS[3:0] NVM Read Wait States = 5 wait states for flash reads (slower than 120Mhz)
+	NVMCTRL_REGS->NVMCTRL_CTRLA &= ~NVMCTRL_CTRLA_RWS_Msk;
+	NVMCTRL_REGS->NVMCTRL_CTRLA |= NVMCTRL_CTRLA_RWS(5ul); // 5 wait states for flash reads (slower than 120Mhz).
+}
 
-
-	// ==============================================================================================
-	// STEP 2: Configure GCLK Generator 1 to use the internal DFLL48M as a source.
-	// ==============================================================================================
-
-	// ==============================================================================================
+static void internal_setup_clkgen_src(void)
+{
 	// 28.8.5 Status
-	// ==============================================================================================
-	// STATUS->      offset: STATUS
-	// 0x40001000U           0x10U
-	//                                                                         | Non-initialized designators become "0"
-	while( !((*(volatile uint32_t*)0x40001010U) & *(uint32_t*)&(struct myBits) { .b08 = 1 }) ) { /* Wait */ }
-	// Bit 8 – DFLLRDY DFLL Ready = 1, DFLL is stable and ready to be used as a clock source.
+	while ( ( OSCCTRL_REGS->OSCCTRL_STATUS & OSCCTRL_STATUS_DFLLRDY_Msk ) == 0 ) { /* Wait for clock synchronization. */ } 
 
+	// 14.8.3 Generator Control - Feed 2MHz (48MHz / 24) to the DPLL
+	GCLK_REGS->GCLK_GENCTRL[1] = 	GCLK_GENCTRL_DIV(24)     | /* Division Factor = 24 */
+                                 	GCLK_GENCTRL_DIVSEL_DIV1 | /* Linear division mode */
+                                    GCLK_GENCTRL_GENEN_Msk   | /* Enable generator clock */
+                                    GCLK_GENCTRL_SRC_DFLL;     /* Source = DFLL48M oscillator */
 
-	// ==============================================================================================
-	// 14.8.3 Generator Control
-	// ==============================================================================================
-	// GCLK->        offset: GENCTRL1
-	// 0x40001C00U           0x24U
-	(*(volatile uint32_t*) 0x40001C24U) = *(uint32_t*)&(struct myBits) { invertMacro(
-	// --------------------------------------------------------------------------------------------------
-	/*|    B31    |    B30    |    B29    |    B28    |    B27    |    B26    |    B25    |    B24    |*/
-			0     ,     0     ,     0     ,     0     ,     0     ,     0     ,     0     ,     0    ,
-	// --------------------------------------------------------------------------------------------------
-	/*|    B23    |    B22    |    B21    |    B20    |    B19    |    B18    |    B17    |    B16    |*/
-			0     ,     0     ,     0     ,     1     ,     1     ,     0     ,     0     ,     0     ,
-	// --------------------------------------------------------------------------------------------------
-	/*|    B15    |    B14    |    B13    |    B12    |    B11    |    B10    |    B09    |    B08    |*/
-			0     ,     0     ,     0     ,     0     ,     0     ,     0     ,     0     ,     1     ,
-	// --------------------------------------------------------------------------------------------------
-	/*|    B07    |    B06    |    B05    |    B04    |    B03    |    B02    |    B01    |    B00    |*/
-			0     ,     0     ,     0     ,     0     ,     0     ,     1     ,     1     ,     0      )};
-	// Bits 31:16 – DIV[15:0] Division Factor = Divide by 24, can't feed 48Mhz to the DLL
-	// Bit 12 – DIVSEL Divide Selection = 0, The Generator clock frequency equals the clock source frequency divided by GENCTRLn.DIV
-	// Bit 8 – GENEN Generator Enable = 1, enable clock generator
-	// Bits 3:0 – SRC[3:0] Generator Clock Source Selection = 0x06 DFLL DFLL48M oscillator output
-
-
-	// ==============================================================================================
 	// 14.8.2 Synchronization Busy
-	// ==============================================================================================
-	// GCLK->        offset: SYNCBUSY
-	// 0x40001C00U           0x04U
-	//                                                                       | Non-initialized designators become "0"
-	while( (*(volatile uint32_t*)0x40001C04U) & *(uint32_t*)&(struct myBits) { .b03 = 1 } ) { /* Wait */ }
-	// Bit 3 – GENCTRL1 Generator Control 1 Synchronization Busy = Clears when the clk is ready
+	while ( GCLK_REGS->GCLK_SYNCBUSY & GCLK_SYNCBUSY_GENCTRL_GCLK1 ) { /* Wait for generator synchronization. */ }
+}
 
-
-	// ==============================================================================================
-	// STEP 3: Configure the DPLL0 using GCLK1 (48MHz) as the reference. Target frequency: 120 MHz.
-	// ==============================================================================================
-
-	// ==============================================================================================
+static void internal_setup_dpll(void)
+{
 	// 14.8.4 Peripheral Channel Control
-	// ==============================================================================================
-	// GCLK->     offset: PCHCTRL1
-	// 0x40001C00U           0x84U
-	(*(volatile uint32_t*) 0x40001C84U) = *(uint32_t*)&(struct myBits) { invertMacro(
-	// --------------------------------------------------------------------------------------------------
-	/*|    B31    |    B30    |    B29    |    B28    |    B27    |    B26    |    B25    |    B24    |*/
-			0     ,     0     ,     0     ,     0     ,     0     ,     0     ,     0     ,     0    ,
-	// --------------------------------------------------------------------------------------------------
-	/*|    B23    |    B22    |    B21    |    B20    |    B19    |    B18    |    B17    |    B16    |*/
-			0     ,     0     ,     0     ,     0     ,     0     ,     0     ,     0     ,     0     ,
-	// --------------------------------------------------------------------------------------------------
-	/*|    B15    |    B14    |    B13    |    B12    |    B11    |    B10    |    B09    |    B08    |*/
-			0     ,     0     ,     0     ,     0     ,     0     ,     0     ,     0     ,     0     ,
-	// --------------------------------------------------------------------------------------------------
-	/*|    B07    |    B06    |    B05    |    B04    |    B03    |    B02    |    B01    |    B00    |*/
-			0     ,     1     ,     0     ,     0     ,     0     ,     0     ,     0     ,     1      )};
-	// Bit 6 – CHEN Channel Enable = 1, The Peripheral Channel is enabled
-	// Bits 3:0 – GEN[3:0] Generator Selection = 1, Generic Clock Generator 1 (2Mhz)
+	GCLK_REGS->GCLK_PCHCTRL[1] = 	GCLK_PCHCTRL_CHEN_Msk | /* Peripheral channel enabled */
+									GCLK_PCHCTRL_GEN_GCLK1; /* Generator 1 selected (2MHz) */
 
-
-	// ==============================================================================================
 	// 14.8.4 Peripheral Channel Control
-	// ==============================================================================================
-	// GCLK->        offset: PCHCTRL1
-	// 0x40001C00U           0x84U
-	//                                                                         | Non-initialized designators become "0"
-	while( !((*(volatile uint32_t*)0x40001C84U) & *(uint32_t*)&(struct myBits) { .b06 = 1 }) ) { /* Wait */ }
-	// Bit 6 – CHEN Channel Enable = 1, The Peripheral Channel is enabled
+	while ( (GCLK_REGS->GCLK_PCHCTRL[1] & GCLK_PCHCTRL_CHEN_Msk) == 0 ) { /* Wait for channel to be enabled */ }
 
-
-    // ==============================================================================================
 	// 28.8.12 DPLL Control A
-	// ==============================================================================================
-	// OSCCTRL->     offset: DPLL0 DPLLCTRLA
-	// 0x40001000U           0x30U
-	(*(volatile uint8_t*) 0x40001030U) = 0;
-	// Bit 1 – ENABLE DPLL Enable = 0, the DPLLn is disabled
+	OSCCTRL_REGS->DPLL[0].OSCCTRL_DPLLCTRLA &= ~OSCCTRL_DPLLCTRLA_ENABLE_Msk; /* Disable DPLL */
 
-
-	// ==============================================================================================
 	// 28.8.15 DPLL Synchronization Busy
-	// ==============================================================================================
-	// OSCCTRL->     offset: DPLL0 DPLLSYNCBUSY
-	// 0x40001000U           0x3CU
-	//                                                                       | Non-initialized designators become "0"
-	while( (*(volatile uint32_t*)0x4000103CU) & *(uint32_t*)&(struct myBits) { .b01 = 1 } ) { /* Wait */ }
-	// Bit 1 – ENABLE DPLL Enable Synchronization Status = 0, the DPLLnCTRLA.ENABLE bit has been synchronized
+	while( OSCCTRL_REGS->DPLL[0].OSCCTRL_DPLLSYNCBUSY & OSCCTRL_DPLLSYNCBUSY_ENABLE_Msk ) { /* Wait for DPLL synchronization */ }
 
-
-	// ==============================================================================================
 	// 28.8.13 DPLL Ratio Control
-	// ==============================================================================================
-	// OSCCTRL->     offset: DPLL0 DPLLRATIO
-	// 0x40001000U           0x34U
-	(*(volatile uint32_t*) 0x40001034U) = *(uint32_t*)&(struct myBits) { invertMacro(
-	// --------------------------------------------------------------------------------------------------
-	/*|    B31    |    B30    |    B29    |    B28    |    B27    |    B26    |    B25    |    B24    |*/
-			0     ,     0     ,     0     ,     0     ,     0     ,     0     ,     0     ,     0    ,
-	// --------------------------------------------------------------------------------------------------
-	/*|    B23    |    B22    |    B21    |    B20    |    B19    |    B18    |    B17    |    B16    |*/
-			0     ,     0     ,     0     ,     0     ,     0     ,     0     ,     0     ,     0     ,
-	// --------------------------------------------------------------------------------------------------
-	/*|    B15    |    B14    |    B13    |    B12    |    B11    |    B10    |    B09    |    B08    |*/
-			0     ,     0     ,     0     ,     0     ,     0     ,     0     ,     0     ,     0     ,
-	// --------------------------------------------------------------------------------------------------
-	/*|    B07    |    B06    |    B05    |    B04    |    B03    |    B02    |    B01    |    B00    |*/
-			0     ,     0     ,     1     ,     1     ,     1     ,     0     ,     1     ,     1      )};
-	// Bits 20:16 – LDRFRAC[4:0] Loop Divider Ratio Fractional Part = 0, F_dpll = F_ref * (LDR + 1 + LDRFRAC / 32)
-	// Bits 12:0 – LDR[12:0] Loop Divider Ratio = 1, 120Mhz = 48Mhz * (1 + 1 + 16 / 32) = 2Mhz * 60
+	OSCCTRL_REGS->DPLL[0].OSCCTRL_DPLLRATIO = OSCCTRL_DPLLRATIO_LDR(59) | OSCCTRL_DPLLRATIO_LDRFRAC(0);
+	// Bits 20:16 – LDRFRAC[4:0] Loop Divider Ratio Fractional Part = 0, F_dpll = F_ref * (LDR + 1 + LDRFRAC / 32).
+	// Bits 12:0 – LDR[12:0] Loop Divider Ratio = 59, 120Mhz = 2Mhz * (59 + 1 + 0 / 32) = 2Mhz * 60.
 
-
-	// ==============================================================================================
 	// 28.8.14 DPLL Control B
-	// ==============================================================================================
-	// OSCCTRL->     offset: DPLL0 DPLLCTRLB
-	// 0x40001000U           0x38U
-	(*(volatile uint32_t*) 0x40001038U) = 0;
-	// Bits 26:16 – DIV[10:0] Clock Divider = 0, would make a clock division if XOSC source was used: (fXOSC / 2 × DIV + 1)
-	// Bits 7:5 – REFCLK[2:0] Reference Clock Selection = 0, GCLK clock reference
+	OSCCTRL_REGS->DPLL[0].OSCCTRL_DPLLCTRLB = 0;
+	// Bits 26:16 – DIV[10:0] Clock Divider = 0, would make a clock division if XOSC source was used: (fXOSC / 2 × DIV + 1).
+	// Bits 7:5 – REFCLK[2:0] Reference Clock Selection = 0, GCLK clock reference.
 
-
-    // ==============================================================================================
 	// 28.8.12 DPLL Control A
-	// ==============================================================================================
-	// OSCCTRL->     offset: DPLL0 DPLLCTRLA
-	// 0x40001000U           0x30U
-	//									  8   4   0
-	//									  |   |   |
-	(*(volatile uint8_t*) 0x40001030U) = 0b00000010U;
-	// Bit 1 – ENABLE DPLL Enable = 1, the DPLLn is enabled
+	OSCCTRL_REGS->DPLL[0].OSCCTRL_DPLLCTRLA = OSCCTRL_DPLLCTRLA_ENABLE_Msk; /* Enable DPLLn */
 
-
-	// ==============================================================================================
 	// 28.8.15 DPLL Synchronization Busy
-	// ==============================================================================================
-	// OSCCTRL->     offset: DPLLSYNCBUSY
-	// 0x40001000U           0x3CU
-	//                                                                       | Non-initialized designators become "0"
-	while( (*(volatile uint32_t*)0x4000103CU) & *(uint32_t*)&(struct myBits) { .b01 = 1 } ) { /* Wait */ }
-	// Bit 1 – ENABLE DPLL Enable Synchronization Status = 0, the DPLLnCTRLA.ENABLE bit has been synchronized
+	while( OSCCTRL_REGS->DPLL[0].OSCCTRL_DPLLSYNCBUSY & OSCCTRL_DPLLSYNCBUSY_ENABLE_Msk ) { /* Wait for DPLL synchronization */ }
 
-	// ==============================================================================================
 	// 28.8.16 DPLL Status
-	// ==============================================================================================
-	// OSCCTRL->     offset: DPLL0 DPLLSTATUS
-	// 0x40001000U           0x3CU
-	//                                                                         | Non-initialized designators become "0"
-	while( !((*(volatile uint32_t*)0x40001040U) & *(uint32_t*)&(struct myBits) { .b00 = 1 }) ) { /* Wait */ }
-	// Bit 1 – DPLL Lock Status frequency not locked or DPLL disabled = 0. Desired frequency is reached = 1.
+	while( !(OSCCTRL_REGS->DPLL[0].OSCCTRL_DPLLSTATUS & OSCCTRL_DPLLSTATUS_LOCK_Msk) ) { /* Wait for DPLL to reach and lock desired frequency */ }
+}
 
-
-	// ==============================================================================================
-	// STEP 4: Switch Main Clock (GCLK0) to use DPLL0 as a source.
-	// ==============================================================================================
-
-    // ==============================================================================================
+static void internal_switch_clock(void)
+{
 	// 14.8.3 Generator Control
-	// ==============================================================================================
-	// GCLK->        offset: GENCTRL0
-	// 0x40001C00U           0x20U
-	(*(volatile uint32_t*) 0x40001C20U) = *(uint32_t*)&(struct myBits) { invertMacro(
-	// --------------------------------------------------------------------------------------------------
-	/*|    B31    |    B30    |    B29    |    B28    |    B27    |    B26    |    B25    |    B24    |*/
-			0     ,     0     ,     0     ,     0     ,     0     ,     0     ,     0     ,     0    ,
-	// --------------------------------------------------------------------------------------------------
-	/*|    B23    |    B22    |    B21    |    B20    |    B19    |    B18    |    B17    |    B16    |*/
-			0     ,     0     ,     0     ,     0     ,     0     ,     0     ,     0     ,     1     ,
-	// --------------------------------------------------------------------------------------------------
-	/*|    B15    |    B14    |    B13    |    B12    |    B11    |    B10    |    B09    |    B08    |*/
-			0     ,     0     ,     0     ,     0     ,     0     ,     0     ,     0     ,     1     ,
-	// --------------------------------------------------------------------------------------------------
-	/*|    B07    |    B06    |    B05    |    B04    |    B03    |    B02    |    B01    |    B00    |*/
-			0     ,     0     ,     0     ,     0     ,     0     ,     1     ,     1     ,     1      )};
-	// Bits 31:16 – DIV[15:0] Division Factor = Divide by 1, doesn't matter because we won't be dividing
-	// Bit 12 – DIVSEL Divide Selection = 0, don't divide
-	// Bit 8 – GENEN Generator Enable = 1, enable clock generator
-	// Bits 3:0 – SRC[3:0] Generator Clock Source Selection = 0x07 DPLL0 FDPLL200M0 output
+	GCLK_REGS->GCLK_GENCTRL[0] = GCLK_GENCTRL_DIV(1) | GCLK_GENCTRL_GENEN_Msk | GCLK_GENCTRL_SRC_DPLL0;
+	// Bits 31:16 – DIV[15:0] Division Factor = Divide by 1, doesn't matter because we won't be dividing.
+	// Bit 12 – DIVSEL Divide Selection = 0, don't divide.
+	// Bit 8 – GENEN Generator Enable = 1, enable clock generator.
+	// Bits 3:0 – SRC[3:0] Generator Clock Source Selection = 0x07 DPLL0 FDPLL200M0 output.
 
-
-	// ==============================================================================================
 	// 14.8.2 Synchronization Busy
-	// ==============================================================================================
-	// GCLK->        offset: SYNCBUSY
-	// 0x40001C00U           0x04U
-	//                                                                       | Non-initialized designators become "0"
-	while( (*(volatile uint32_t*)0x40001C04U) & *(uint32_t*)&(struct myBits) { .b02 = 1 } ) { /* Wait */ }
-	// Bit 2 – GENCTRL0 Generator Control 0 Synchronization Busy = Clears when the clk is ready
+	while( GCLK_REGS->GCLK_SYNCBUSY & GCLK_SYNCBUSY_GENCTRL_GCLK0 ) { /* Wait for generator synchronization. */ }
+}
 
-
-	// ==============================================================================================
-	// STEP 5: Set the CPU Clock Divider to 1.
-	// ==============================================================================================
-
-    // ==============================================================================================
+static void internal_setup_clk_divider(void)
+{
 	// 15.8.5 CPU Clock Division
-	// ==============================================================================================
-	// MCLK->        offset: CPUDIV
-	// 0x40000800U           0x05U
-	//									  8   4   0
-	//									  |   |   |
-	(*(volatile uint8_t*) 0x40000805U) = 0b00000001U;
+	MCLK_REGS->MCLK_CPUDIV = MCLK_CPUDIV_DIV_DIV1;
 	// Bits 7:0 – DIV[7:0] CPU Clock Division Factor = 1, divide by 1
 
-
-	// ==============================================================================================
 	// 15.8.3 Interrupt Flag Status and Clear
-	// ==============================================================================================
-	// MCLK->        offset: INTFLAG
-	// 0x40000800U           0x03U
-	while (!(*(volatile uint8_t*)0x40000803U)) { /* Wait */ }
+	while (!(MCLK_REGS->MCLK_INTFLAG & MCLK_INTFLAG_CKRDY_Msk)) { /* Wait */ }
 	// Bit 0 – CKRDY Clock Ready = Set when the synchronous CPU, APBx, and AHBx clocks are stable
+}
 
-
-	// ==============================================================================================
-	// STEP 6: Disable all non-essential clocks, leaving GPIO (PORT) and Ethernet (GMAC) active.
-	// ==============================================================================================
-	
-	
-    // ==============================================================================================
+static void internal_disable_unused_clks(void)
+{
+	    // ==============================================================================================
 	// 15.8.6 AHB Mask
 	// ==============================================================================================
-	// MCLK->        offset: AHBMASK
-	// 0x40000800U           0x10U
-	//									  32  28  24  20  16  12  8   4   0
-	//									  |   |   |   |   |   |   |   |   |
-	(*(volatile uint32_t*)0x40000810U) = 0b00000000100001100101101111110111U;
+	MCLK_REGS->MCLK_AHBMASK = 0b00000000100001100101101111110111U;
 	// Bit 23 – NVMCTRL_CACHE Clock Enable
 	// Bits 17, 18 – CANn CANn AHB Clock Enable
 	// Bit 14 – GMAC GMAC AHB Clock Enable
@@ -340,11 +148,7 @@ void setupMCU()
     // ==============================================================================================
 	// 15.8.7 APBA Mask
 	// ==============================================================================================
-	// MCLK->        offset: APBAMASK
-	// 0x40000800U           0x14U
-	//									  32  28  24  20  16  12  8   4   0
-	//									  |   |   |   |   |   |   |   |   |
-	(*(volatile uint32_t*)0x40000814U) = 0b00000000000000000001000011111111U;
+	MCLK_REGS->MCLK_APBAMASK = 0b00000000000000000001000011111111U;
 	// Bit 12 – SERCOM0 APBA Clock Enable
 	// Bit  7 – GCLK GCLK APBA Clock Enable
 	// Bit  6 – SUPC SUPC APBA Clock Enable
@@ -359,11 +163,7 @@ void setupMCU()
 	// ==============================================================================================
 	// 15.8.8 APBB Mask
 	// ==============================================================================================
-	// MCLK->        offset: APBBMASK
-	// 0x40000800U           0x18U
-	//									  32  28  24  20  16  12  8   4   0
-	//									  |   |   |   |   |   |   |   |   |
-	(*(volatile uint32_t*)0x40000818U) = 0b00000000000000000000000000010100U;
+	MCLK_REGS->MCLK_APBBMASK = 0b00000000000000000000000000010100U;
 	// Bit 4 – PORT PORT APBB Clock Enable
 	// Bit 2 – NVMCTRL NVMCTRL APBB Clock Enable
 
@@ -371,11 +171,7 @@ void setupMCU()
 	// ==============================================================================================
 	// 15.8.9 APBC Mask
 	// ==============================================================================================
-	// MCLK->        offset: APBCMASK
-	// 0x40000800U           0x1CU
-	//									  32  28  24  20  16  12  8   4   0
-	//									  |   |   |   |   |   |   |   |   |
-	(*(volatile uint32_t*)0x4000081CU) = 0b00000000000000000000000010000100U;
+	MCLK_REGS->MCLK_APBCMASK = 0b00000000000000000000000010000100U;
 	// Bit 7 – PDEC PDEC APBC Mask Clock Enable
 	// Bit 2 – GMAC GMAC APBC Mask Clock Enable
 
@@ -383,12 +179,36 @@ void setupMCU()
     // ==============================================================================================
 	// 15.8.10 APBD Mask
 	// ==============================================================================================
-	// MCLK->        offset: APBDMASK
-	// 0x40000800U           0x20U
-	//									  32  28  24  20  16  12  8   4   0
-	//									  |   |   |   |   |   |   |   |   |
-	(*(volatile uint32_t*)0x40000820U) = 0b00000000000000000000000000000000U;
+	MCLK_REGS->MCLK_APBDMASK = 0b00000000000000000000000000000000U;
 	// All disabled
+}
+
+// Initialize memories and clocks.
+void system_init_mcu(void)
+{
+	// Stop any active DMA from corrupting RAM.
+	internal_stop_dma();
+
+	// Initialize RAM variables to startup values.
+	internal_setup_ram();
+
+	// Configure flash wait states for a 120MHz clock.
+	internal_setup_flash();
+
+	// 1: Configure GCLK Generator 1 to use the internal DFLL48M as a source.
+	internal_setup_clkgen_src();
+
+	// 2: Configure the DPLL0 using GCLK1 (48MHz) as the reference. Target frequency: 120 MHz.
+	internal_setup_dpll();
+
+	// 3: Switch Main Clock (GCLK0) to use DPLL0 as a source.
+	internal_switch_clock();
+	
+	// 4: Set the CPU Clock Divider to 1.
+	internal_setup_clk_divider();
+	
+	// 5: Disable all non-essential clocks, leaving GPIO (PORT) and Ethernet (GMAC) active.
+	internal_disable_unused_clks();
 }
 
 

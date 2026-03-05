@@ -28,19 +28,19 @@ SECTIONS
 
     .data : ALIGN (4) /* Make it aligned to a 4-byte boundary for the processor to do all it's accessing at startup with 32 bit memory addressing */
     {
-        startOfInitializedVariablesPointer = .;     /* Define the start of .data section pointer */
+        start_data_ram = .;     /* Define the start of .data section pointer */
         *(.data*)                                   /* Initialized data section, contains variables with defined values at startup which will need copying from Flash at initialization */
         . = ALIGN(4);                               /* Add padding after .data for it to be 4-byte aligned */
-        endOfInitializedVariablesPointer = .;       /* Define the end of .data section pointer */
+        end_data_ram = .;       /* Define the end of .data section pointer */
     } > RAM AT > FLASH
 
-    sourceInFlashOfInitializedVariablesValuesPointer = LOADADDR(.data);  /* Define the start of .data section values stored momentarily in Flash pointer */
+    start_data_flash = LOADADDR(.data);  /* Define the start of .data section values stored momentarily in Flash pointer */
 
     .bss : ALIGN (4) /* Make it aligned to a 4-byte boundary for the processor to do all it's accessing at startup with 32 bit memory addressing */
     {
-        startOfUninitializedVariablesPointer = .;   /* Define the start of .bss section pointer */
+        start_bss_ram = .;   /* Define the start of .bss section pointer */
         *(.bss*)                                    /* Uninitialized data */
         . = ALIGN(4);                               /* Add padding after .bss for it to be 4-byte aligned */
-        endOfUninitializedVariablesPointer = .;     /* Define the end of .bss section pointer */
+        end_bss_ram = .;     /* Define the end of .bss section pointer */
     } > RAM
 }

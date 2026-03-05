@@ -20,7 +20,7 @@ if ($CleanOnly) { $Clean = $true }
 # --- Path Setup ---
 $BuildDir = "build\$ConfigName"
 $ObjDir   = "$BuildDir\obj"
-$BinDir   = "$BuildDir\bin"
+$BinDir   = "bin\$ConfigName"
 
 $FirmwareElf = "$BinDir\my_firmware.elf"
 $FirmwareBin = "$BinDir\my_firmware.bin"

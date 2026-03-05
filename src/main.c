@@ -23,10 +23,10 @@ static void internal_housekeeping(void);
 // FUNCTIONS
 //
 
-// No ResetHandler(). This is the very entry of the program.
+// No Reset_Handler(). This is the very entry of the program.
 int main(void)
 {
-	setupMCU(); // Initialize the SAM3 system.
+	system_init_mcu(); // Initialize the SAM3 system.
 
 	setupSysTick(); // Configure SysTick for 1ms interrupts.
 
