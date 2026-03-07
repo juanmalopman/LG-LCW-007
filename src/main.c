@@ -9,7 +9,8 @@
 #include "debug_rtt.h"
 #include "ethernet.h"
 #include "i2c.h"
-#include "interrupts.h" // For millis only.
+#include "tick.h"
+#include "gpio.h"
 #include "main.h"
 
 //
@@ -28,9 +29,9 @@ int main(void)
 {
 	system_init_mcu(); // Initialize the SAM3 system.
 
-	setupSysTick(); // Configure SysTick for 1ms interrupts.
+	tick_setup(); // Configure SysTick for 1ms interrupts.
 
-	setupGPIO(); // Turn on LED on pin 25.
+	gpio_setup(); // Turn on LED on pin 25.
 
 	setupRTT(); // Debugging console init.
 
@@ -49,24 +50,20 @@ static void internal_loop(void)
 	static uint8_t update_ip_countdown = 10;
 	const uint32_t blink_interval = 1000;
 	const uint32_t blink_on_time = 4;
-	const uint32_t tcp_timeout = 50;
+	const uint32_t tcp_wait = 50;
 
 
-	uint32_t start_time = millis;		
-	while((millis - start_time) < blink_on_time) { /* Wait */ }
+	tick_delay(blink_on_time);
 
-	// 32.8.8 Data Output Value Toggle.
-	PORT_REGS->GROUP[1].PORT_OUTTGL = PORT_PB12; // LED pin toggle.
+	gpio_toggle_led();
 
-	start_time = millis;		
+	tick_delay(tcp_wait);
 
-	while ((millis - start_time) < blink_interval)
-		/* TODO: Maybe don't leave the GMAC interrupt until there's a timeout or transactions have finished */
-		if ((millis - start_time) > tcp_timeout) /* Time to handle any TCP transaction closure */
-			internal_housekeeping();
+	tick_timer_t t;
+	tick_timer_start(&t, blink_interval - tcp_wait);
+	while(tick_timer_running(&t)) { internal_housekeeping(); }
 
-	// 32.8.8 Data Output Value Toggle.
-	PORT_REGS->GROUP[1].PORT_OUTTGL = PORT_PB12; // LED pin toggle.
+	gpio_toggle_led();
 
 	if (!update_ip_countdown--) requestServerUpdate(); // Runs once per overflow.
 }

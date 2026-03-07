@@ -27,6 +27,7 @@ void interruptGMAC(void);
 // Vector table. Assignment of handler functions.
 
 #include "system_init.h"
+#include "tick.h"
 
 #pragma once
 
@@ -43,8 +44,8 @@ __attribute__ ((section(".vectors")))
 const void* exception_table[170] = {
 
 	/* Core Exceptions (Vectors 0-15) */
-	(void*) (&endOfStackPointer), /* 0: Initial Stack Pointer */
-	(void*) main,			      /* 1: main(); -> "Reset Handler" */
+	(void*) (&end_stack), /* 0: Initial Stack Pointer */
+	(void*) main,			      /* 1: Reset Handler */
 	(void*) dummyHandler,         /* 2: NMI Handler (sourced from EIC NMI) */
 	(void*) dummyHandler,         /* 3: Hard Fault Handler */
 	(void*) dummyHandler,         /* 4: Memory Management Fault Handler */
@@ -58,7 +59,7 @@ const void* exception_table[170] = {
 	(void*) dummyHandler,         /* 12: Debug Monitor Handler */
 	(void*) 0,                    /* 13: Reserved */
 	(void*) dummyHandler,         /* 14: PendSV Handler */
-	(void*) sysTick,		      /* 15: sysTick(); -> "SysTick" */
+	(void*) tick_systick_handler, /* 15: SysTick */
 	
 	/* Peripheral Interrupts (Vectors 16-152, IRQ0 to IRQ136) */
 	(void*) dummyHandler,     /* 16: IRQ0 - Power Manager SLEEPRDY */

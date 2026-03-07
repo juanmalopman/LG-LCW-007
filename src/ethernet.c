@@ -6,6 +6,7 @@
 // Includes.
 
 #include "framework.h"
+#include "tick.h"
 #include "secrets.h"
 
 // --------------------------------------------------------------------------------------------------
@@ -13,7 +14,6 @@
 // --------------------------------------------------------------------------------------------------
 // --------------------------------------------------------------------------------------------------
 // Global variables.
-
 
 __attribute__((aligned(8))) rxDescriptorGMAC rxDescriptors[RX_BUFFER_QUANTITY] = {0};
 __attribute__((aligned(8))) uint8_t rxBuffers[RX_BUFFER_QUANTITY][RX_BUFFER_SIZE];

@@ -6,7 +6,7 @@ MEMORY
 }
 
 /* Define the end of stack sectuib pointer "_estack" at the top of RAM */
-endOfStackPointer = ORIGIN(RAM) + LENGTH(RAM);
+end_stack = ORIGIN(RAM) + LENGTH(RAM);
 
 /* Sections */
 SECTIONS
