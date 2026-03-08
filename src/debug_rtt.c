@@ -35,7 +35,7 @@ static char upBuffer [MY_DEBUG_RTT_BUFFER_SIZE];
 
 void setupRTT()
 {
-  enterCritical();
+  critical_section_enter();
 
   buffersConfig.MaxNumUpBuffers           = 1;
   buffersConfig.MaxNumDownBuffers         = 0;
@@ -53,7 +53,7 @@ void setupRTT()
     buffersConfig.acID[i] = initString[sizeof(initString) - 2 - i];  // Skip terminating \0 at the end of the array
   }
 
-  leaveCritical();
+  critical_section_leave();
 
   console(  "\n"
             "--------------------------\n"

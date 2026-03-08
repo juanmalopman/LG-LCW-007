@@ -1,72 +1,39 @@
 
-// --------------------------------------------------------------------------------------------------
-// --------------------------------------------------------------------------------------------------
-// --------------------------------------------------------------------------------------------------
-// --------------------------------------------------------------------------------------------------
-// Includes.
+//
+// DEPENDENCIES
+//
 
 #include "framework.h"
 
-// --------------------------------------------------------------------------------------------------
-// --------------------------------------------------------------------------------------------------
-// --------------------------------------------------------------------------------------------------
-// --------------------------------------------------------------------------------------------------
-// Enters critical section before executing critical code.
+//
+// FUNCTIONS
+//
 
-void enterCritical()
+
+void critical_section_enter(void)
 {
-	// ==============================================================================================
-	// Enter critical section.
-	// ==============================================================================================
-
-	// ==============================================================================================
-	// 10.4.3.12 Priority Mask Register
-	// ==============================================================================================
-	// 0: no effect
-	// 1: prevents the activation of all exceptions with configurable priority.
-	// Set primask. CPSID I ;Change Processor State/Disable Interrupts (sets PRIMASK = 1).
+	// Disable interrupts (Sets PRIMASK = 1). The "memory" clobber acts as a compiler fence.
 	__asm__ volatile ("CPSID I" : : : "memory");
 
-	// Memory barrier
-	// ISB acts as an instruction synchronization barrier. It flushes the pipeline of the processor, so that all instructions following the ISB are fetched from memory again, after the ISB instruction has been completed.
-	// DMB acts as a data memory barrier. It ensures that all explicit memory accesses that appear, in program order, before the DMB instruction are completed before any explicit memory accesses that appear, in program order, after the DMB instruction. DMB does not affect the ordering or execution of instructions that do not access memory.
-	do
-	{\
-		__asm__ volatile ("isb 0xF":::"memory");
-		__asm__ volatile ("dmb 0xF":::"memory");
-		__asm__ volatile ("isb 0xF":::"memory");
-	} while (0U);
+	// Memory barrier: Ensure no code inside the critical section gets executed/reordered before the interrupt disable instruction has fully taken effect.
+	// Instruction Synchronization Barrier: Flushes the pipeline of the processor, so that all instructions following the ISB are fetched from memory again.
+	// Data Memory Barrier: Ensures that all explicit memory accesses before it are completed before any other explicit memory accesses after it.
+	__asm__ volatile ("isb 0xF":::"memory");
+	__asm__ volatile ("dmb 0xF":::"memory");
+	__asm__ volatile ("isb 0xF":::"memory");
+
 }
 
-
-// --------------------------------------------------------------------------------------------------
-// --------------------------------------------------------------------------------------------------
-// --------------------------------------------------------------------------------------------------
-// --------------------------------------------------------------------------------------------------
-// Leaves critical section after executing critical code.
-
-void leaveCritical()
+void critical_section_exit(void)
 {
-	// ==============================================================================================
-	// Leave critical section.
-	// ==============================================================================================
+	// Memory barrier: Ensure all memory writes from inside the critical section are fully committed to memory before interrupts are re-enabled.
+	// Instruction Synchronization Barrier: Flushes the pipeline of the processor, so that all instructions following the ISB are fetched from memory again.
+	// Data Memory Barrier: Ensures that all explicit memory accesses before it are completed before any other explicit memory accesses after it.
+	__asm__ volatile ("isb 0xF":::"memory");
+	__asm__ volatile ("dmb 0xF":::"memory");
+	__asm__ volatile ("isb 0xF":::"memory");
 
-	// Memory barrier
-	// ISB acts as an instruction synchronization barrier. It flushes the pipeline of the processor, so that all instructions following the ISB are fetched from memory again, after the ISB instruction has been completed.
-	// DMB acts as a data memory barrier. It ensures that all explicit memory accesses that appear, in program order, before the DMB instruction are completed before any explicit memory accesses that appear, in program order, after the DMB instruction. DMB does not affect the ordering or execution of instructions that do not access memory.
-	do
-	{\
-		__asm__ volatile ("isb 0xF":::"memory");
-		__asm__ volatile ("dmb 0xF":::"memory");
-		__asm__ volatile ("isb 0xF":::"memory");
-	} while (0U);
-
-	// ==============================================================================================
-	// 10.4.3.12 Priority Mask Register
-	// ==============================================================================================
-	// 0: no effect
-	// 1: prevents the activation of all exceptions with configurable priority.
-	// Set primask. CPSIE I ;Change Processor State/Enable Interrupts (sets PRIMASK = 0).
+	// Re-enable interrupts (Sets PRIMASK = 0). The "memory" clobber acts as a compiler fence.
 	__asm__ volatile ("CPSIE I" : : : "memory");
 }
 
