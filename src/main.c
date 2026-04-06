@@ -35,9 +35,9 @@ int main(void)
 
 	rtt_setup(); /* Debugging rtt_console init */
 
-	setupGMAC(); /* Set up GMAC */
+	ethernet_setup(); /* Set up GMAC */
 
-	checkLinkGMAC(); /* Check for connectivity */
+	ethernet_check_link(); /* Check for connectivity */
 
 	i2c_setup(); /* Set up I2C */
 
@@ -65,7 +65,7 @@ static void internal_loop(void)
 
 	gpio_toggle_led();
 
-	if (!update_ip_countdown--) requestServerUpdate(); /* Runs once per overflow */
+	if (!update_ip_countdown--) ethernet_request_server_update(); /* Runs once per overflow */
 }
 
 
@@ -74,9 +74,9 @@ static void internal_housekeeping(void)
 {
 	if (i2c_lights_update_pending == true) { i2c_update_lights(); }
 
-	if (specialRequestGET == true)
+	if (special_request_get == true)
 	{
-		specialRequestGET = false;
+		special_request_get = false;
 
 		rtt_console("\nExecuting \"More\" button triggered action...");
 

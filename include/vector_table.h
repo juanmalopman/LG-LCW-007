@@ -146,7 +146,7 @@ const void* exception_table[170] = {
 	(void*) dummyHandler,     /* 97: IRQ81 - USB SOF/HSOF */
 	(void*) dummyHandler,     /* 98: IRQ82 - USB TRCPT0 0..7 */
 	(void*) dummyHandler,     /* 99: IRQ83 - USB TRCPT1 0..7 */
-	(void*) interruptGMAC,    /* 100: IRQ84 - GMAC GMAC/WOL */
+	(void*) ethernet_interrupt_gmac,    /* 100: IRQ84 - GMAC GMAC/WOL */
 	(void*) dummyHandler,     /* 101: IRQ85 - TCC0 CNT/DFS/ERR/FAULTA/FAULTB/FAULT0/FAULT1/OVF/TRG/UFS */
 	(void*) dummyHandler,     /* 102: IRQ86 - TCC0 MC0 */
 	(void*) dummyHandler,     /* 103: IRQ87 - TCC0 MC1 */

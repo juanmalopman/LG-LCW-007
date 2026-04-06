@@ -4,6 +4,7 @@
 
 #include "framework.h"
 #include "tick.h"
+#include "ethernet.h"
 
 //
 // CONSTANTS
