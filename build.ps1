@@ -100,9 +100,9 @@ foreach ($file in $SourceFiles) {
 
     # Configuration specific flags
     if ($Debug) {
-        $CompileArgs += @("-O0", "-g3")
+        $CompileArgs += @("-O0", "-g3", "-DDEBUG")
     } else {
-        $CompileArgs += @("-O2") # Release optimizations
+        $CompileArgs += @("-O2", "-DNDEBUG") # Release optimizations
     }
 
     # Headers Only vs Full Compile

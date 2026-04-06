@@ -9,7 +9,6 @@
 // FUNCTIONS
 //
 
-
 void critical_section_enter(void)
 {
 	// Disable interrupts (Sets PRIMASK = 1). The "memory" clobber acts as a compiler fence.
@@ -21,10 +20,9 @@ void critical_section_enter(void)
 	__asm__ volatile ("isb 0xF":::"memory");
 	__asm__ volatile ("dmb 0xF":::"memory");
 	__asm__ volatile ("isb 0xF":::"memory");
-
 }
 
-void critical_section_exit(void)
+void critical_section_leave(void)
 {
 	// Memory barrier: Ensure all memory writes from inside the critical section are fully committed to memory before interrupts are re-enabled.
 	// Instruction Synchronization Barrier: Flushes the pipeline of the processor, so that all instructions following the ISB are fetched from memory again.
@@ -36,4 +34,3 @@ void critical_section_exit(void)
 	// Re-enable interrupts (Sets PRIMASK = 0). The "memory" clobber acts as a compiler fence.
 	__asm__ volatile ("CPSIE I" : : : "memory");
 }
-

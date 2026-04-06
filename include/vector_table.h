@@ -109,9 +109,9 @@ const void* exception_table[170] = {
 	(void*) 0,                /* 60: IRQ44 - Reserved */
 	(void*) dummyHandler,     /* 61: IRQ45 - RAM ECC SINGLEE/DUALE */
 	(void*) dummyHandler,     /* 62: IRQ46 - SERCOM0 Interrupt 0 */
-	(void*) interruptI2CAMATCH, /* 63: IRQ47 - SERCOM0 Interrupt 1 */
-	(void*) interruptI2CDRDY,   /* 64: IRQ48 - SERCOM0 Interrupt 2 */
-	(void*) interruptI2CPREC,   /* 65: IRQ49 - SERCOM0 Interrupts 3/4/5/7 */
+	(void*) dummyHandler,	  /* 63: IRQ47 - SERCOM0 Interrupt 1 */
+	(void*) dummyHandler,     /* 64: IRQ48 - SERCOM0 Interrupt 2 */
+	(void*) dummyHandler,     /* 65: IRQ49 - SERCOM0 Interrupts 3/4/5/7 */
 	(void*) dummyHandler,     /* 66: IRQ50 - SERCOM1 Interrupt 0 */
 	(void*) dummyHandler,     /* 67: IRQ51 - SERCOM1 Interrupt 1 */
 	(void*) dummyHandler,     /* 68: IRQ52 - SERCOM1 Interrupt 2 */

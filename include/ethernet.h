@@ -48,12 +48,12 @@ typedef struct
 // Extern global variables declarations.
 
 extern uint8_t ipHasBeenBroadcasted;
-extern uint16_t redMainLamps; // LEDs have 8 bit PWM but are separated in 2 circuits for each channel
-extern uint16_t greenMainLamps;
-extern uint16_t blueMainLamps;
-extern uint16_t whiteMainLamps;
-extern uint8_t sendLightsUpdateFromOutsideInterruptI2C;
-extern uint8_t specialRequestGET;
+extern volatile uint16_t lamp_red; // LEDs have 8 bit PWM but are separated in 2 circuits for each channel
+extern volatile uint16_t lamp_green;
+extern volatile uint16_t lamp_blue;
+extern volatile uint16_t lamp_white;
+extern volatile bool i2c_lights_update_pending;
+extern volatile bool specialRequestGET;
 
 //=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
 //-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-

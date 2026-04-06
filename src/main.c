@@ -6,7 +6,7 @@
 #include "framework.h"
 #include "vector_table.h"
 #include "system_init.h"
-#include "debug_rtt.h"
+#include "rtt.h"
 #include "ethernet.h"
 #include "i2c.h"
 #include "tick.h"
@@ -27,21 +27,21 @@ static void internal_housekeeping(void);
 // No Reset_Handler(). This is the very entry of the program.
 int main(void)
 {
-	system_init_mcu(); // Initialize the SAM3 system.
+	system_init_mcu(); /* Initialize the SAM3 system */
 
-	tick_setup(); // Configure SysTick for 1ms interrupts.
+	tick_setup(); /* Configure SysTick for 1ms interrupts */
 
-	gpio_setup(); // Turn on LED on pin 25.
+	gpio_setup(); /* Turn on LED on pin 25 */
 
-	setupRTT(); // Debugging console init.
+	rtt_setup(); /* Debugging rtt_console init */
 
-	setupGMAC(); // Set up GMAC.
+	setupGMAC(); /* Set up GMAC */
 
-	checkLinkGMAC(); // Check for connectivity.
+	checkLinkGMAC(); /* Check for connectivity */
 
-	setupI2C(); // Set up I2C.
+	i2c_setup(); /* Set up I2C */
 
-	while(1) internal_loop();
+	while(true) { internal_loop(); }
 }
 
 // Infinite loop.
@@ -65,20 +65,21 @@ static void internal_loop(void)
 
 	gpio_toggle_led();
 
-	if (!update_ip_countdown--) requestServerUpdate(); // Runs once per overflow.
+	if (!update_ip_countdown--) requestServerUpdate(); /* Runs once per overflow */
 }
 
 
 // Takes care of any I2C update to connected devices.
 static void internal_housekeeping(void)
 {
-	sendLightsUpdateI2C();
+	if (i2c_lights_update_pending == true) { i2c_update_lights(); }
 
-	if (specialRequestGET != 1) return;
-	
-	specialRequestGET = 0;
+	if (specialRequestGET == true)
+	{
+		specialRequestGET = false;
 
-	console("\nExecuting \"More\" button triggered action...");
+		rtt_console("\nExecuting \"More\" button triggered action...");
 
-	// Do something you want to test, triggered by the More button.
+		// Do something you want to test, triggered by the More button.
+	}
 }

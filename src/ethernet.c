@@ -30,13 +30,13 @@ uint32_t sequenceRemoteHost = 0;
 uint8_t ipHasBeenBroadcasted = 0;
 uint32_t ipHeaderLength = 0;
 uint16_t receivedTcpPayloadLength = 0;
-uint16_t redMainLamps = 0; // LEDs have 8 bit PWM but are separated in 2 circuits for each channel
-uint16_t greenMainLamps = 0;
-uint16_t blueMainLamps = 0;
-uint16_t whiteMainLamps = 0;
-uint8_t sendLightsUpdateFromOutsideInterruptI2C = 0;
+volatile uint16_t lamp_red = 0; // LEDs have 8 bit PWM but are separated in 2 circuits for each channel
+volatile uint16_t lamp_green = 0;
+volatile uint16_t lamp_blue = 0;
+volatile uint16_t lamp_white = 0;
+volatile bool i2c_lights_update_pending = 0;
 uint8_t whatIsCurrentStateOfLighting = 0;
-uint8_t specialRequestGET = 0;
+volatile bool specialRequestGET = 0;
 // Client Mode Globals (For updating the Public IP elsewhere by acting as a client)
 uint8_t macGateway[6] = {0};             // We need to learn this via ARP
 uint8_t clientState = 0; 
@@ -234,7 +234,7 @@ void setupConfGMAC()
 		/* Wait PHY configuration interface */
 		if (millis > timeoutMillis)
 		{
-			console("Error setting GMAC up.");
+			rtt_console("Error setting GMAC up.");
 		}
 	}
 
@@ -244,12 +244,12 @@ void setupConfGMAC()
 	// ==============================================================================================
 	// GMAC->        offset: MAN
 	// 0x42000800U           0x034U
-	if ((*(volatile uint32_t*)0x42000834U) & (1 << 13)) { console("\nGMAC: Speed 100Mbps"); } else
-	{ console("\nGMAC: Speed 10Mbps"); }
-	if ((*(volatile uint32_t*)0x42000834U) & (1 << 12)) { console("\nGMAC: Auto-Negotiation Enabled"); } else
-	{ console("\nGMAC: Auto-Negotiation Disabled"); }
-	if ((*(volatile uint32_t*)0x42000834U) & (1 << 8)) { console("\nGMAC: Full-duplex"); } else
-	{ console("\nGMAC: Half-duplex"); }
+	if ((*(volatile uint32_t*)0x42000834U) & (1 << 13)) { rtt_console("\nGMAC: Speed 100Mbps"); } else
+	{ rtt_console("\nGMAC: Speed 10Mbps"); }
+	if ((*(volatile uint32_t*)0x42000834U) & (1 << 12)) { rtt_console("\nGMAC: Auto-Negotiation Enabled"); } else
+	{ rtt_console("\nGMAC: Auto-Negotiation Disabled"); }
+	if ((*(volatile uint32_t*)0x42000834U) & (1 << 8)) { rtt_console("\nGMAC: Full-duplex"); } else
+	{ rtt_console("\nGMAC: Half-duplex"); }
 
 	// ==============================================================================================
 	// Configure rx and tx GMAC buffers.
@@ -370,7 +370,7 @@ void checkLinkGMAC()
 			/* Wait PHY configuration interface */
 			if (millis > timeoutMillis)
 			{
-				console("\nFailed to read MDIO and MDC registers. Restarting PHY setup...");
+				rtt_console("\nFailed to read MDIO and MDC registers. Restarting PHY setup...");
 				setupGMAC();
 				return;
 			}
@@ -385,7 +385,7 @@ void checkLinkGMAC()
 		{
 			if ( !ipHasBeenBroadcasted )
 			{
-				console("\nGMAC: Link is up");
+				rtt_console("\nGMAC: Link is up");
 				if (broadcastStaticIP())
 				{
 					startListeningGMAC();
@@ -400,7 +400,7 @@ void checkLinkGMAC()
 		
 	}
 
-	console("\nGMAC: Link is down. Restarting PHY setup...");
+	rtt_console("\nGMAC: Link is down. Restarting PHY setup...");
 	stopListeningGMAC();
 	setupGMAC();
 }
@@ -466,7 +466,7 @@ uint8_t broadcastStaticIP()
 	    // Bit 5 - TXCOMP: Transmit Complete
 	    if (millis > timeoutMillis)
 	    {
-	        console("\nError: Timed out waiting for gARP transmission to complete.");
+	        rtt_console("\nError: Timed out waiting for gARP transmission to complete.");
 	        setupGMAC();
 	        return 0;
 	    }
@@ -476,7 +476,7 @@ uint8_t broadcastStaticIP()
 	{
 	    // Important: Clear the status bit by writing a 1 to it
 	    (*(volatile uint32_t*)0x42000814U) = (1 << 5);
-	    console("\ngARP packet sent successfully!");
+	    rtt_console("\ngARP packet sent successfully!");
 	    ipHasBeenBroadcasted = 1;
 	    return 1;
 	}
@@ -585,11 +585,11 @@ void interruptGMAC()
 	// 0x42000800U           0x024U
     if ((*(volatile uint32_t*)0x42000824U) & (1 << 1))
     { 
-    	console("\nFrame received!");
+    	rtt_console("\nFrame received!");
 	}
 	else
 	{
-		console("\nUnknown interrupt. Restarting PHY setup...");
+		rtt_console("\nUnknown interrupt. Restarting PHY setup...");
 		setupGMAC();
 	}
     // Bit 1 – RCOMP Receive Complete. A frame has been stored in memory. Cleared on read.
@@ -619,7 +619,7 @@ void interruptGMAC()
 		uint8_t frameFitsInOneSingleBuffer = ((status & (1 << 14)) && (status & (1 << 15)));
 		if (!frameFitsInOneSingleBuffer) 
 		{
-		    console("\nERROR: Received one frame larger than one whole rxBuffer (GMAC DMA fragmentation). Resetting GMAC...");
+		    rtt_console("\nERROR: Received one frame larger than one whole rxBuffer (GMAC DMA fragmentation). Resetting GMAC...");
 
 		    // Drop this frame by returning ownership to GMAC of all descriptors this jumbo frame spans.
 		    for(uint8_t i = 0; i < RX_BUFFER_QUANTITY; i++)
@@ -661,7 +661,7 @@ void interruptGMAC()
         uint32_t frameLen = rxDescriptor->status & 0x0FFF; 
         if (frameLen > RX_BUFFER_SIZE) frameLen = RX_BUFFER_SIZE;
 
-        console("\n--- RX FRAME START ---\n");
+        rtt_console("\n--- RX FRAME START ---\n");
         
         const char hexChars[] = "0123456789ABCDEF";
         char strBuf[4]; // Holds "XY " + null terminator
@@ -676,15 +676,15 @@ void interruptGMAC()
             strBuf[2] = ' ';                          // Space for readability
             strBuf[3] = '\0';                         // Terminator
             
-            console(strBuf);
+            rtt_console(strBuf);
 
             // Print a newline every 16 bytes (like Wireshark/HeixView)
             if ((i + 1) % 16 == 0)
             {
-                console("\n");
+                rtt_console("\n");
             }
         }
-        console("\n--- RX FRAME END ---\n");
+        rtt_console("\n--- RX FRAME END ---\n");
         #endif
         // ============================================================
 
@@ -695,7 +695,7 @@ void interruptGMAC()
 		for (int j = 0; j < 6; j++) macRemoteHost[j] = rxBuffer[6 + j]; // Sender's MAC from received packet
 		if (rxBuffer[12] == 0x08U && rxBuffer[13] == 0x00U)
 	    {
-	        console("\nIt's an IP packet!");
+	        rtt_console("\nIt's an IP packet!");
 	        processPacketIP();
 	        rxDescriptor->address &= 0xFFFFFFFE; // Release the buffer
 	    }
@@ -707,7 +707,7 @@ void interruptGMAC()
 	    }
 	    else
 	    {
-	    	console("\nUnknown ethernet packet header!");
+	    	rtt_console("\nUnknown ethernet packet header!");
 			rxDescriptor->address &= 0xFFFFFFFE; // Bit 0 - Ownership bit = 0, GMAC owns the buffer control now.
 	    	return;
 	    }
@@ -735,7 +735,7 @@ void processPacketIP()
 	if ((rxBuffer[14] >> 4) != 4)
 	{
         // Not an IPv4 packet, do nothing.
-        console("\nThe IP packet is not IPv4!");
+        rtt_console("\nThe IP packet is not IPv4!");
     	rxDescriptor->address &= 0xFFFFFFFE; // Bit 0 - Ownership bit = 0, GMAC owns the buffer control now.
         return;
     }
@@ -749,7 +749,7 @@ void processPacketIP()
     uint16_t ipFragmentationRelevantBytes = (rxBuffer[14 + 6] << 8) | rxBuffer[14 + 7];
     if (ipFragmentationRelevantBytes & 0x3FFF)
     {
-        console("\nReceived data splitted into more than one frame (IP fragmentation). Dropping packet.");
+        rtt_console("\nReceived data splitted into more than one frame (IP fragmentation). Dropping packet.");
         return; 
     }
     // ============================================================
@@ -763,18 +763,18 @@ void processPacketIP()
     uint8_t protocol = rxBuffer[23];
     if (protocol == 0x6)
     {
-    	console("\nTCP protocol detected!");
+    	rtt_console("\nTCP protocol detected!");
     	processPacketTCP();
     }
     else if (protocol == 0x01)
     {
-        console("\nICMP protocol detected!");
+        rtt_console("\nICMP protocol detected!");
         processPacketICMP();
     }
     else
     {
     	// Not a packet to parse, do nothing.
-        console("\nThe protocol is not TCP nor ICMP!");
+        rtt_console("\nThe protocol is not TCP nor ICMP!");
     	return;
     }
 }
@@ -818,7 +818,7 @@ void processPacketTCP()
 
 	if (rxBuffer[typeOfPacketPosTCP] == 0b00000010)
 	{
-		console("\nTCP packet is a SYN request!");
+		rtt_console("\nTCP packet is a SYN request!");
 		// Increment remote sequence to acknowledge the SYN flag. Done here because PSH+ACK needs different treatment.
 		sequenceRemoteHost++; 
 		sendTCPACK(0b00010010); // Send SYN-ACK 
@@ -826,7 +826,7 @@ void processPacketTCP()
 	// Check for Payload Length > 0 instead of relying on PSH flag.
 	else if (receivedTcpPayloadLength > 0)
 	{
-		console("\nTCP packet contains Payload (Data)!");
+		rtt_console("\nTCP packet contains Payload (Data)!");
 
 		// If acting as a client, this PSH-ACK would contain the payload as a response to out GET request.
 		if (clientState)
@@ -881,12 +881,12 @@ void processPacketTCP()
 
 			        if (isValidIP)
 			        {
-			        	console("\nOur updated local IP is: ");
-			        	console(theReceivedPublicIP);
+			        	rtt_console("\nOur updated local IP is: ");
+			        	rtt_console(theReceivedPublicIP);
 			        }
 			        else
 			        {
-			        	console("\nWARNING: Packet without a trailing IP. Packet ends with: ");
+			        	rtt_console("\nWARNING: Packet without a trailing IP. Packet ends with: ");
 				        char lastCharacters[21] = { };
 				        uint8_t i = 0;
 				        if (payloadEndIndex < 20)
@@ -901,13 +901,13 @@ void processPacketTCP()
 				            	lastCharacters[i] = '$';
 				            }
 				        }
-				        console(lastCharacters);
+				        rtt_console(lastCharacters);
 			        }
 			        
 			    }
 			    else
 			    {
-			        console("\nERROR: IP length invalid. Packet ends with: ");
+			        rtt_console("\nERROR: IP length invalid. Packet ends with: ");
 			        char lastCharacters[21] = { };
 			        uint8_t i = 0;
 			        if (payloadEndIndex < 20)
@@ -922,13 +922,13 @@ void processPacketTCP()
 			            	lastCharacters[i] = '$';
 			            }
 			        }
-			        console(lastCharacters);
+			        rtt_console(lastCharacters);
 			        
 			    }
 			}
 			else
 			{
-			    console("\nERROR: Separator space not found in search for an IP. Packet ends with: ");
+			    rtt_console("\nERROR: Separator space not found in search for an IP. Packet ends with: ");
 		        char lastCharacters[21] = { };
 		        uint8_t i = 0;
 		        if (payloadEndIndex < 20)
@@ -943,7 +943,7 @@ void processPacketTCP()
 		            	lastCharacters[i] = '$';
 		            }
 		        }
-		        console(lastCharacters);
+		        rtt_console(lastCharacters);
 			}
 
 			// 1. Update sequenceRemoteHost so we ACK the data we just received
@@ -963,12 +963,12 @@ void processPacketTCP()
 				clientState = 0;
 				finVsFinAck = 0x11;
 				sequenceRemoteHost++; // Fin calls for +1 here.
-				console ("\nSending now FIN-ACK.");
+				rtt_console ("\nSending now FIN-ACK.");
 			}
 			else
 			{
 				finVsFinAck = 0x10;
-				console ("\nSending now ACK.");
+				rtt_console ("\nSending now ACK.");
 			}
 
 			sendTCPACK(finVsFinAck);
@@ -986,7 +986,7 @@ void processPacketTCP()
 			return;
 		}
 
-		console("\nDetected HTTP GET Request!");
+		rtt_console("\nDetected HTTP GET Request!");
 		// Standard Header: "GET /?PASSWORDr=100&g=50 HTTP/1.1", but there's some variation.
 		uint8_t questionMarkFound = 0;        
         for (uint16_t i = 0; i < receivedTcpPayloadLength; i++)
@@ -1003,7 +1003,7 @@ void processPacketTCP()
                 	if (password[j] != rxBuffer[payloadStartIndex])
                 	{
        					/* Wrong password - Return empty 200 OK */
-						console("Wrong password found in GET payload.");
+						rtt_console("Wrong password found in GET payload.");
 						sendTCPPSHACKandHTTP200OK();
 						return;
                 	}
@@ -1018,7 +1018,7 @@ void processPacketTCP()
         if (!questionMarkFound)
 		{
 			/* No info found - Return empty 200 OK */
-			console("No '?' found in GET payload.");
+			rtt_console("No '?' found in GET payload.");
 			sendTCPPSHACKandHTTP200OK();
 			return;
 		}
@@ -1028,7 +1028,7 @@ void processPacketTCP()
 		{
 			/* Set global variable to answer properly what current state of lighting is */
 			whatIsCurrentStateOfLighting = 1;
-			console("\nRequest to return current state of lighting received.");
+			rtt_console("\nRequest to return current state of lighting received.");
 			sendTCPPSHACKandHTTP200OK();
 			return;
 		}
@@ -1038,45 +1038,45 @@ void processPacketTCP()
 		{
 			/* Set global variable to answer properly what current state of lighting is */
 			specialRequestGET = 1;
-			console("\nSpecial request received.");
+			rtt_console("\nSpecial request received.");
 			sendTCPPSHACKandHTTP200OK();
 			return;
 		}
 
 		// Decode instantly (Subtract 'A' which is 65)
 		// We cast to uint16_t before shifting to ensure space for the bits
-		console("\nRed:\n");
-		redMainLamps = ((uint16_t)(rxBuffer[payloadStartIndex++] - 'A') << 8);
-		redMainLamps |= ((uint16_t)(rxBuffer[payloadStartIndex++]  - 'A') << 4); 
-        redMainLamps |= (rxBuffer[payloadStartIndex++]  - 'A');
-		consoleNum(redMainLamps);		
-		console("\nGreen:\n");
-		greenMainLamps = ((uint16_t)(rxBuffer[payloadStartIndex++] - 'A') << 8);
-		greenMainLamps |= ((uint16_t)(rxBuffer[payloadStartIndex++]  - 'A') << 4); 
-        greenMainLamps |= (rxBuffer[payloadStartIndex++]  - 'A');
-		consoleNum(greenMainLamps);		
-		console("\nBlue:\n");
-		blueMainLamps = ((uint16_t)(rxBuffer[payloadStartIndex++] - 'A') << 8);
-		blueMainLamps |= ((uint16_t)(rxBuffer[payloadStartIndex++]  - 'A') << 4); 
-        blueMainLamps |= (rxBuffer[payloadStartIndex++]  - 'A');
-		consoleNum(blueMainLamps);		
-		console("\nWhite:\n");
-		whiteMainLamps = ((uint16_t)(rxBuffer[payloadStartIndex++] - 'A') << 8);
-		whiteMainLamps |= ((uint16_t)(rxBuffer[payloadStartIndex++]  - 'A') << 4); 
-        whiteMainLamps |= (rxBuffer[payloadStartIndex++]  - 'A');
-		consoleNum(whiteMainLamps);
+		rtt_console("\nRed:\n");
+		lamp_red = ((uint16_t)(rxBuffer[payloadStartIndex++] - 'A') << 8);
+		lamp_red |= ((uint16_t)(rxBuffer[payloadStartIndex++]  - 'A') << 4); 
+        lamp_red |= (rxBuffer[payloadStartIndex++]  - 'A');
+		rtt_console_number(lamp_red);		
+		rtt_console("\nGreen:\n");
+		lamp_green = ((uint16_t)(rxBuffer[payloadStartIndex++] - 'A') << 8);
+		lamp_green |= ((uint16_t)(rxBuffer[payloadStartIndex++]  - 'A') << 4); 
+        lamp_green |= (rxBuffer[payloadStartIndex++]  - 'A');
+		rtt_console_number(lamp_green);		
+		rtt_console("\nBlue:\n");
+		lamp_blue = ((uint16_t)(rxBuffer[payloadStartIndex++] - 'A') << 8);
+		lamp_blue |= ((uint16_t)(rxBuffer[payloadStartIndex++]  - 'A') << 4); 
+        lamp_blue |= (rxBuffer[payloadStartIndex++]  - 'A');
+		rtt_console_number(lamp_blue);		
+		rtt_console("\nWhite:\n");
+		lamp_white = ((uint16_t)(rxBuffer[payloadStartIndex++] - 'A') << 8);
+		lamp_white |= ((uint16_t)(rxBuffer[payloadStartIndex++]  - 'A') << 4); 
+        lamp_white |= (rxBuffer[payloadStartIndex++]  - 'A');
+		rtt_console_number(lamp_white);
 
-		sendLightsUpdateFromOutsideInterruptI2C = 1;
+		i2c_lights_update_pending = 1;
 
 		sendTCPPSHACKandHTTP200OK();
 	}
 	else if (rxBuffer[typeOfPacketPosTCP] == 0b00010000 )
 	{
-		console("\nTCP packet is a pure ACK!");
+		rtt_console("\nTCP packet is a pure ACK!");
 	}
 	else if (rxBuffer[typeOfPacketPosTCP] == 0b00010001)
 	{
-		console("\nTCP packet is a FIN-ACK request!");
+		rtt_console("\nTCP packet is a FIN-ACK request!");
 		// Increment remote sequence to acknowledge the SYN flag. Done here because PSH+ACK needs different treatment.
 		sequenceRemoteHost++; 
 		// If inside the hashMyIP.php functionality, any FIN packet received means end of it all.
@@ -1085,12 +1085,12 @@ void processPacketTCP()
 	}
 	else if (rxBuffer[typeOfPacketPosTCP] == 0b00010010)
 	{
-		console("\nTCP packet is a SYN-ACK request!");
+		rtt_console("\nTCP packet is a SYN-ACK request!");
 		if (clientState != 2) // If we didn't send a SYN, we shouldn't be waiting for a SYN-ACK
     	{
     		return;
     	}
-    	console("\nNow sending Request...");
+    	rtt_console("\nNow sending Request...");
     	// Update sequence numbers
         // Incoming SEQ becomes our ACK number
         sequenceRemoteHost = (rxBuffer[tcpOffset + 4] << 24) |
@@ -1109,7 +1109,7 @@ void processPacketTCP()
 	}
 	else
 	{
-		console("\nUnknown TCP packet!");
+		rtt_console("\nUnknown TCP packet!");
     	return;
 	}
 }
@@ -1214,7 +1214,7 @@ void sendTCPACK(uint8_t flags)
 	{
 	    if (millis > timeoutMillis)
 	    {
-	        console("\nError: Timed out waiting for a custom ACK transmission to complete.");
+	        rtt_console("\nError: Timed out waiting for a custom ACK transmission to complete.");
 	        break;
 	    }
 	}
@@ -1223,7 +1223,7 @@ void sendTCPACK(uint8_t flags)
 	{
 	    // Important: Clear the status bit by writing a 1 to it
 	    (*(volatile uint32_t*)0x42000814U) = (1 << 5);
-	    console("\nSome sort of TCP frame (ACK, SYN-ACK, FIN-ACK, SYN) sent successfully!");
+	    rtt_console("\nSome sort of TCP frame (ACK, SYN-ACK, FIN-ACK, SYN) sent successfully!");
 	}
 }
 
@@ -1247,18 +1247,18 @@ void sendTCPPSHACKandHTTP200OK()
 		whatIsCurrentStateOfLighting = 0;
 		for (; httpResponse[payloadLength]; payloadLength++) { /* Nothing*/ }
 		// for (uint8_t a = 0; httpResponse[payloadLength] = contentLength[a]; payloadLength++, a++) { /* Nothing*/ }
-		httpResponse[payloadLength] = ((redMainLamps >> 8) & 0x0F) + 'A'; payloadLength++;
-		httpResponse[payloadLength] = ((redMainLamps >> 4) & 0x0F) + 'A'; payloadLength++;
-		httpResponse[payloadLength] = (redMainLamps & 0x0F) + 'A'; payloadLength++;
-		httpResponse[payloadLength] = ((greenMainLamps >> 8) & 0x0F) + 'A'; payloadLength++;
-		httpResponse[payloadLength] = ((greenMainLamps >> 4) & 0x0F) + 'A'; payloadLength++;
-		httpResponse[payloadLength] = (greenMainLamps & 0x0F) + 'A'; payloadLength++;
-		httpResponse[payloadLength] = ((blueMainLamps  >> 8) & 0x0F) + 'A'; payloadLength++;
-		httpResponse[payloadLength] = ((blueMainLamps  >> 4) & 0x0F) + 'A'; payloadLength++;
-		httpResponse[payloadLength] = (blueMainLamps  & 0x0F) + 'A'; payloadLength++;
-		httpResponse[payloadLength] = ((whiteMainLamps  >> 8) & 0x0F) + 'A'; payloadLength++;
-		httpResponse[payloadLength] = ((whiteMainLamps  >> 4) & 0x0F) + 'A'; payloadLength++;
-		httpResponse[payloadLength] = (whiteMainLamps  & 0x0F) + 'A'; payloadLength++;
+		httpResponse[payloadLength] = ((lamp_red >> 8) & 0x0F) + 'A'; payloadLength++;
+		httpResponse[payloadLength] = ((lamp_red >> 4) & 0x0F) + 'A'; payloadLength++;
+		httpResponse[payloadLength] = (lamp_red & 0x0F) + 'A'; payloadLength++;
+		httpResponse[payloadLength] = ((lamp_green >> 8) & 0x0F) + 'A'; payloadLength++;
+		httpResponse[payloadLength] = ((lamp_green >> 4) & 0x0F) + 'A'; payloadLength++;
+		httpResponse[payloadLength] = (lamp_green & 0x0F) + 'A'; payloadLength++;
+		httpResponse[payloadLength] = ((lamp_blue  >> 8) & 0x0F) + 'A'; payloadLength++;
+		httpResponse[payloadLength] = ((lamp_blue  >> 4) & 0x0F) + 'A'; payloadLength++;
+		httpResponse[payloadLength] = (lamp_blue  & 0x0F) + 'A'; payloadLength++;
+		httpResponse[payloadLength] = ((lamp_white  >> 8) & 0x0F) + 'A'; payloadLength++;
+		httpResponse[payloadLength] = ((lamp_white  >> 4) & 0x0F) + 'A'; payloadLength++;
+		httpResponse[payloadLength] = (lamp_white  & 0x0F) + 'A'; payloadLength++;
 
 	}
 	else
@@ -1350,13 +1350,13 @@ void sendTCPPSHACKandHTTP200OK()
 	uint8_t sentSuccessfully = 0;
 	while (!((*(volatile uint32_t*)0x42000814U) & (1 << 5))) {
 	    if (millis > timeoutMillis) {
-	        console("\nError: Timed out waiting for HTTP Response transmission.");
+	        rtt_console("\nError: Timed out waiting for HTTP Response transmission.");
 	        break;
 	    }
 	}
 	if ((*(volatile uint32_t*)0x42000814U) & (1 << 5)) {
 	    (*(volatile uint32_t*)0x42000814U) = (1 << 5);
-	    console("\nHTTP 200 OK Response sent successfully!");
+	    rtt_console("\nHTTP 200 OK Response sent successfully!");
 	    sentSuccessfully = 1;
 	}
 
@@ -1395,7 +1395,7 @@ void processPacketARP()
 		}
 	
 		// This ARP request is for us! We need to send a reply.
-		console("\nIt's an ARP packet for us! Sending reply...");
+		rtt_console("\nIt's an ARP packet for us! Sending reply...");
 
 		// --- 2. CONSTRUCT THE ARP REPLY ---
 
@@ -1444,7 +1444,7 @@ void processPacketARP()
 		{
 			if (millis > timeoutMillis)
 			{
-				console("\nError: Timed out waiting for ARP reply transmission.");
+				rtt_console("\nError: Timed out waiting for ARP reply transmission.");
 				break;
 			}
 		}
@@ -1454,17 +1454,17 @@ void processPacketARP()
 		{
 			// Important: Clear the status bit by writing a 1 to it
 			(*(volatile uint32_t*)0x42000814U) = (1 << 5);
-			console("\nARP Reply sent successfully!");
+			rtt_console("\nARP Reply sent successfully!");
 		}
 	}
 	// If it's not a request for our IP it can be a REPLY (Opcode 2) from our Gateway
     else if (rxBuffer[20] == 0x00 && rxBuffer[21] == 0x02) // Opcode Reply
     {
-    	console("\nReceived ARP Reply from IP: ");
-        consoleNum(rxBuffer[28]); console(".");
-        consoleNum(rxBuffer[29]); console(".");
-        consoleNum(rxBuffer[30]); console(".");
-        consoleNum(rxBuffer[31]); 
+    	rtt_console("\nReceived ARP Reply from IP: ");
+        rtt_console_number(rxBuffer[28]); rtt_console(".");
+        rtt_console_number(rxBuffer[29]); rtt_console(".");
+        rtt_console_number(rxBuffer[30]); rtt_console(".");
+        rtt_console_number(rxBuffer[31]); 
 
         // Check if sender IP is our Gateway IP
         uint8_t isGateway = 1;
@@ -1476,8 +1476,8 @@ void processPacketARP()
         
         // Store the Gateway MAC!
         for(int i=0; i<6; i++) macGateway[i] = rxBuffer[22+i];
-        console("\nGateway MAC Address Resolved: ");
-    	consoleHex((char*)macGateway, 6);
+        rtt_console("\nGateway MAC Address Resolved: ");
+    	rtt_console_hex((char*)macGateway, 6);
         
         // If we were waiting for this to start a connection, trigger it now
         if(clientState == 1) 
@@ -1496,7 +1496,7 @@ void processPacketARP()
 
 void requestServerUpdate()
 {
-    console("\nStarting Server Update Request...");
+    rtt_console("\nStarting Server Update Request...");
     
     // 1. Check if we have the Gateway MAC. If not, ARP for it.
     uint8_t hasGatewayMac = 0;
@@ -1504,7 +1504,7 @@ void requestServerUpdate()
     
     if(!hasGatewayMac)
     {
-        console("\nGateway MAC unknown. Sending ARP Request...");
+        rtt_console("\nGateway MAC unknown. Sending ARP Request...");
         clientState = 1; // Waiting for ARP
         sendARPRequestForGateway();
     }
@@ -1564,7 +1564,7 @@ void sendARPRequestForGateway()
 	{
 	    if (millis > timeoutMillis)
 	    {
-	        console("\nError: Timed out waiting for an ARP Request For Gateway transmission to complete.");
+	        rtt_console("\nError: Timed out waiting for an ARP Request For Gateway transmission to complete.");
 	        break;
 	    }
 	}
@@ -1573,7 +1573,7 @@ void sendARPRequestForGateway()
 	{
 	    // Important: Clear the status bit by writing a 1 to it
 	    (*(volatile uint32_t*)0x42000814U) = (1 << 5);
-	    console("\nARP Request For Gateway packet sent successfully!");
+	    rtt_console("\nARP Request For Gateway packet sent successfully!");
 	}
 }
 
@@ -1586,7 +1586,7 @@ void sendARPRequestForGateway()
 
 void initiateTCPConnection()
 {
-    console("\nInitiating TCP Handshake...");
+    rtt_console("\nInitiating TCP Handshake...");
     clientState = 2; // SYN Sent state
 
     // PREPARE GLOBALS FOR THE SEND FUNCTION
@@ -1688,7 +1688,7 @@ void sendHTTPGetRequest()
 	{
 	    if (millis > timeoutMillis)
 	    {
-	        console("\nError: Timed out waiting for a HTTP GET Request transmission to complete.");
+	        rtt_console("\nError: Timed out waiting for a HTTP GET Request transmission to complete.");
 	        break;
 	    }
 	}
@@ -1697,7 +1697,7 @@ void sendHTTPGetRequest()
 	{
 	    // Important: Clear the status bit by writing a 1 to it
 	    (*(volatile uint32_t*)0x42000814U) = (1 << 5);
-	    console("\nHTTP GET Request packet sent successfully!");
+	    rtt_console("\nHTTP GET Request packet sent successfully!");
 	    // Advance Sequence for next packet
     	sequenceMCU += payloadLen;
 	}    
@@ -1723,14 +1723,14 @@ void processPacketICMP()
 
     if (type == 0x00) // Echo Reply (Pong)
     {
-        console("\nReceived ICMP Echo Reply!");
+        rtt_console("\nReceived ICMP Echo Reply!");
         // Optional: Print sequence number
         uint16_t receivedSeq = (rxBuffer[icmpOffset + 6] << 8) | rxBuffer[icmpOffset + 7];
-        console(" Seq: "); consoleNum(receivedSeq);
+        rtt_console(" Seq: "); rtt_console_number(receivedSeq);
     }
     else if (type == 0x08) // Echo Request (Ping)
     {
-        console("\nReceived ICMP Request. Sending Reply...");
+        rtt_console("\nReceived ICMP Request. Sending Reply...");
 
         // --- PREPARE RESPONSE IN txBuffer ---
 
@@ -1785,7 +1785,7 @@ void processPacketICMP()
         txBuffer[icmpOffset + 3] = checksum & 0xFF;
 
         #if 0
-        console("\n--- ICMP REPLY FRAME START ---\n");
+        rtt_console("\n--- ICMP REPLY FRAME START ---\n");
         
         const char hexChars[] = "0123456789ABCDEF";
         char strBuf[4]; // Holds "XY " + null terminator
@@ -1800,15 +1800,15 @@ void processPacketICMP()
             strBuf[2] = ' ';                          // Space for readability
             strBuf[3] = '\0';                         // Terminator
             
-            console(strBuf);
+            rtt_console(strBuf);
 
             // Print a newline every 16 bytes (like Wireshark/HeixView)
             if ((i + 1) % 16 == 0)
             {
-                console("\n");
+                rtt_console("\n");
             }
         }
-        console("\n--- ICMP REPLY FRAME END ---\n");
+        rtt_console("\n--- ICMP REPLY FRAME END ---\n");
         #endif
 
         // --- TRANSMIT ---
@@ -1832,7 +1832,7 @@ void processPacketICMP()
 		{
 		    if (millis > timeoutMillis)
 		    {
-		        console("\nError: Timed out waiting for a ICMP Reply transmission to complete.");
+		        rtt_console("\nError: Timed out waiting for a ICMP Reply transmission to complete.");
 		        break;
 		    }
 		}
@@ -1841,7 +1841,7 @@ void processPacketICMP()
 		{
 		    // Important: Clear the status bit by writing a 1 to it
 		    (*(volatile uint32_t*)0x42000814U) = (1 << 5);
-		    console("\nICMP Reply sent successfully!");
+		    rtt_console("\nICMP Reply sent successfully!");
 		}   
     }
 }

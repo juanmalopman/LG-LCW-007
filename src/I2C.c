@@ -1,323 +1,276 @@
-
-// --------------------------------------------------------------------------------------------------
-// --------------------------------------------------------------------------------------------------
-// --------------------------------------------------------------------------------------------------
-// --------------------------------------------------------------------------------------------------
-// Includes.
+//
+// DEPENDENCIES
+//
 
 #include "framework.h"
 #include "tick.h"
 
-// --------------------------------------------------------------------------------------------------
-// --------------------------------------------------------------------------------------------------
-// --------------------------------------------------------------------------------------------------
-// --------------------------------------------------------------------------------------------------
-// Global variables.
+//
+// CONSTANTS
+//
 
+constexpr uint32_t I2C_TIMEOUT_SYNCBUSY_MS = 5U;   /* Max wait for any SYNCBUSY flag to clear */
+constexpr uint32_t I2C_TIMEOUT_MB_FLAG_MS  = 10U;  /* Max wait for MB (Master on Bus) interrupt flag */
+constexpr uint32_t I2C_TIMEOUT_BUS_IDLE_MS = 10U;  /* Max wait for the I2C bus to return to IDLE */
+constexpr uint32_t I2C_TIMEOUT_GCLK_MS     = 5U;   /* Max wait for GCLK peripheral channel enable */
 
-// --------------------------------------------------------------------------------------------------
-// --------------------------------------------------------------------------------------------------
-// --------------------------------------------------------------------------------------------------
-// --------------------------------------------------------------------------------------------------
-// Functions.
+//
+// FORWARD DECLARATIONS
+//
 
+static int8_t internal_issue_stop(void);
+static int8_t internal_write_byte(uint8_t data);
 
-// --------------------------------------------------------------------------------------------------
-// --------------------------------------------------------------------------------------------------
-// --------------------------------------------------------------------------------------------------
-// --------------------------------------------------------------------------------------------------
-// void setupI2C().
+//
+// FUNCTIONS
+//
 
-void setupI2C()
+static void internal_setup_pins(void)
 {
-	setupPinsI2C();
-	setupConfHostI2C();
-}
-
-
-// --------------------------------------------------------------------------------------------------
-// --------------------------------------------------------------------------------------------------
-// --------------------------------------------------------------------------------------------------
-// --------------------------------------------------------------------------------------------------
-// void setupPinsI2C().
-
-void setupPinsI2C()
-{
-	// ==============================================================================================
-	// Configutre I2C pins multiplexing. Peripheral 'C' = I2C
-	// ==============================================================================================
+	// Configure I2C pins multiplexing. Peripheral 'C' = I2C.
 	// SIGNAL:		PIN#:		PINPORT:	SERCOM0:
 	// SDA			17			PA08		PAD[0]
     // SCL			18			PA09		PAD[1]
-	// 
 
-	// ==============================================================================================
-	// 32.8.13 Peripheral Multiplexing n
-	// ==============================================================================================
-	// PORTA->       offset: PMUX
-	// 0x41008000U           0x30 + n*0x01 [n=0..15]
-	(*(volatile uint8_t*)0x41008034U) = 0x22U;
-	// Bits 7:4 – PMUXO[3:0] Peripheral Multiplexing for Odd-Numbered Pin = (PA09) 0x2, Peripheral function C selected 
-	// Bits 3:0 – PMUXE[3:0] Peripheral Multiplexing for Even-Numbered Pin = (PA08) 0x2, Peripheral function C selected
+	PORT_REGS->GROUP[0].PORT_PMUX[PIN_PA08C_SERCOM0_PAD0 / 2U] =	PORT_PMUX_PMUXO(MUX_PA09C_SERCOM0_PAD1) |   /* PA09 → peripheral C */
+        														    PORT_PMUX_PMUXE(MUX_PA08C_SERCOM0_PAD0);    /* PA08 → peripheral C */
 
-	// ==============================================================================================
-	// 32.8.13 Peripheral Multiplexing n
-	// ==============================================================================================
-	// PORTA->       offset: PINCFG
-	// 0x41008000U           0x40 + n*0x01 [n=0..31]
-	//									 8   4   0
-	//									 |   |   |
-	(*(volatile uint8_t*)0x41008048U) = 0b00000011U;
-	// Bit 1 – INEN Input Enable = 1, Input buffer for the I/O pin is enabled, and the input value will be sampled when required.
-	// Bit 0 – – PMUXEN Peripheral Multiplexer Enable = 1, (PA08) enables the peripheral selection in PMUXn to control the pad.
-	//									 8   4   0
-	//									 |   |   |
-	(*(volatile uint8_t*)0x41008049U) = 0b00000011U;
-	// Bit 1 – INEN Input Enable = 1, Input buffer for the I/O pin is enabled, and the input value will be sampled when required.
-	// Bit 0 – – PMUXEN Peripheral Multiplexer Enable = 1, (PA09) enables the peripheral selection in PMUXn to control the pad.
+    PORT_REGS->GROUP[0].PORT_PINCFG[PIN_PA08C_SERCOM0_PAD0] =	PORT_PINCFG_PMUXEN_Msk |	/* Enable peripheral mux */
+        														PORT_PINCFG_INEN_Msk;		/* Input enable */
+
+    PORT_REGS->GROUP[0].PORT_PINCFG[PIN_PA09C_SERCOM0_PAD1] =	PORT_PINCFG_PMUXEN_Msk |	/* Enable peripheral mux */
+        														PORT_PINCFG_INEN_Msk;		/* Input enable */
 }
 
-
-// --------------------------------------------------------------------------------------------------
-// --------------------------------------------------------------------------------------------------
-// --------------------------------------------------------------------------------------------------
-// --------------------------------------------------------------------------------------------------
-// void setupConfHostI2C().
-
-void setupConfHostI2C()
+static void internal_setup_conf_host(void)
 {
-	// Table 14-9. PCHCTRLm Mapping - 7 - GCLK_SERCOM0_CORE - SERCOM0 Core
+    tick_timer_t timeout;
 
-	// ==============================================================================================
 	// 14.8.3 Generator Control
-	// ==============================================================================================
-	// GCLK->        offset: PCHCTRL7
-	// 0x40001C00U           0x80 + m*0x04 [m=0..47]
-	//									  32  28  24  20  16  12  8   4   0
-	//									  |   |   |   |   |   |   |   |   |
-	(*(volatile uint32_t*)0x40001C9CU) = 0b00000000000000000000000000000000U;
-	// Bit 6 – CHEN Channel Enable = 0, The Peripheral Channel is disabled
-	//									   32  28  24  20  16  12  8   4   0
-	//									   |   |   |   |   |   |   |   |   |
- 	(*(volatile uint32_t*)0x40001C9CU) |= 0b00000000000000000000000000000001U;
-	// Bits 3:0 – GEN[3:0] Generator Selection = 1, Generic Clock Generator 1 (2Mhz)
- 	//									   32  28  24  20  16  12  8   4   0
-	//									   |   |   |   |   |   |   |   |   |
- 	(*(volatile uint32_t*)0x40001C9CU) |= 0b00000000000000000000000001000000U;
-	// Bit 6 – CHEN Channel Enable = 1, The Peripheral Channel is enabled.
+	GCLK_REGS->GCLK_PCHCTRL[7] = 0U; /* Clear register */
 
-	while(!((*(volatile uint32_t*)0x40001C9CU) & (1 << 6))) { /* Wait for channel to be enabled */ }
+	// 14.8.3 Generator Control
+	GCLK_REGS->GCLK_PCHCTRL[7] |= GCLK_PCHCTRL_GEN_GCLK1; /* Set GEN[3:0] = 1 → Generic Clock Generator 1 (2 MHz) */
 
- 	// Very similar to the GCLK-> offset: PCHCTRL1 setup used for the MCU DLL.
+ 	// 14.8.3 Generator Control
+	GCLK_REGS->GCLK_PCHCTRL[7] |= GCLK_PCHCTRL_CHEN_Msk; /* Set CHEN = 1 → Enable the Peripheral Channel */
 
- 	// GCLK_SERCOM_SLOW is not configured. It's needed if using SMBus timing.
+	// 14.8.3 Generator Control
+	tick_timer_start(&timeout, I2C_TIMEOUT_GCLK_MS);
+	while (((GCLK_REGS->GCLK_PCHCTRL[7] & GCLK_PCHCTRL_CHEN_Msk) == 0U) && (tick_timer_running(&timeout) != false)) { /* wait */ } /* Wait for channel enable to take effect */
 
-	// ==============================================================================================
 	// 36.10.1 Control A
-	// ==============================================================================================
-	// SERCOM0->     offset: CTRLA
-	// 0x40003000U           0x00
-	//									   32  28  24  20  16  12  8   4   0
-	//									   |   |   |   |   |   |   |   |   |
-	(*(volatile uint32_t*)0x40003000U) |= 0b00000000000000000000000000000001U;
-	// Bit 0 – SWRST Software Reset = 1, resets all registers in the SERCOM, except DBGCTRL, to their initial state, and the SERCOM will be disabled.
+	SERCOM0_REGS->I2CM.SERCOM_CTRLA |= SERCOM_I2CM_CTRLA_SWRST_Msk; // SWRST = 1, resets all registers except DBGCTRL, and the SERCOM will be disabled.
 
-	// ==============================================================================================
 	// 36.10.9 Synchronization Busy
-	// ==============================================================================================
-	// SERCOM0->     offset: SYNCBUSY 
-	// 0x40003000U           0x1C
-	//                                                                        | Non-initialized designators become "0"
-	while( ((*(volatile uint32_t*)0x4000301CU) & *(uint32_t*)&(struct myBits) { .b00 = 1 }) ) { /* Wait */ }
-	// Bit 0 – SWRST Software Reset Synchronization Busy = 1, SWRST synchronization is busy
+	tick_timer_start(&timeout, I2C_TIMEOUT_SYNCBUSY_MS);
+	while (((SERCOM0_REGS->I2CM.SERCOM_SYNCBUSY & SERCOM_I2CM_SYNCBUSY_SWRST_Msk) != 0U) && (tick_timer_running(&timeout) != false)) { /* Wait */ } /* SWRST synchronization is busy */
 
-	// ==============================================================================================
 	// 36.10.1 Control A
-	// ==============================================================================================
-	// SERCOM0->     offset: CTRLA
-	// 0x40003000U           0x00
-	//									   32  28  24  20  16  12  8   4   0
-	//									   |   |   |   |   |   |   |   |   |
-	(*(volatile uint32_t*)0x40003000U) |= 0b00000000001000000000000010010100U;
-	// Bits 21:20 – SDAHOLD[1:0] = 0x2, 300-600ns hold time
-	// Bit 7 – RUNSTDBY Run in Standby = 1, GCLK_SERCOMx_CORE is enabled in all sleep modes
-	// Bits 4:2 – MODE[2:0] Operating Mode = 0x5, HOST and not client.
+	SERCOM0_REGS->I2CM.SERCOM_CTRLA |=	SERCOM_I2CM_CTRLA_MODE_I2C_MASTER	|   /* MODE[2:0] = 0x5, Host/Master and not Slave/Client. */
+    								SERCOM_I2CM_CTRLA_SDAHOLD_450NS  	|   /* SDAHOLD[1:0] = 0x2 (300-600ns). */
+    								SERCOM_I2CM_CTRLA_RUNSTDBY_Msk;         /* RUNSTDBY = 1, GCLK_SERCOMx_CORE is enabled in all sleep modes. */
 
-	// ==============================================================================================
 	// 36.10.4 Baud Rate
-	// ==============================================================================================
-	// SERCOM0->     offset: BAUD
-	// 0x40003000U           0x0C
-	//									  32  28  24  20  16  12  8   4   0
-	//									  |   |   |   |   |   |   |   |   |
-	(*(volatile uint32_t*)0x4000300CU) = 0b00000000000000000000000000000101U;
+	SERCOM0_REGS->I2CM.SERCOM_BAUD = SERCOM_I2CM_BAUD_BAUD(5U);
 	// T_RISE is driven by bus capacitance and pull-up resistors value. It's almost negligible.
 	// Bits 7:0 – BAUD[7:0] Host Baud Rate = 5, 99.4KHz = f_SCL = f_GCLK / (10 + 2*BAUD + f_GCLK * T_RISE)
 
-	// ==============================================================================================
 	// 36.10.1 Control A
-	// ==============================================================================================
-	// SERCOM0->     offset: CTRLA
-	// 0x40003000U           0x00
-	//									   32  28  24  20  16  12  8   4   0
-	//									   |   |   |   |   |   |   |   |   |
-	(*(volatile uint32_t*)0x40003000U) |= 0b00000000000000000000000000000010U;
-	// Bit 1 – ENABLE Enable = 1, The peripheral is enabled.
+	SERCOM0_REGS->I2CM.SERCOM_CTRLA |= SERCOM_I2CM_CTRLA_ENABLE_Msk; /* The peripheral is enabled */
 
-	// ==============================================================================================
-	// 36.10.9 Synchronization Busy
-	// ==============================================================================================
-	// SERCOM0->     offset: SYNCBUSY
-	// 0x40003000U           0x1C
-	//                                                                        | Non-initialized designators become "0"
-	while( ((*(volatile uint32_t*)0x4000301CU) & *(uint32_t*)&(struct myBits) { .b01 = 1 }) ) { /* Wait */ }
-	// Bit 1 – ENABLE SERCOM Enable Synchronization Busy = 1, enable synchronization is busy.
+	// 36.10.9 Synchronization Busy                                          | Non-initialized designators become "0"
+	tick_timer_start(&timeout, I2C_TIMEOUT_SYNCBUSY_MS);
+	while (((SERCOM0_REGS->I2CM.SERCOM_SYNCBUSY & SERCOM_I2CM_SYNCBUSY_ENABLE_Msk) != 0U) && (tick_timer_running(&timeout) != false)) { /* Wait */ } /* Enable Synchronization Busy */
 
-	// ==============================================================================================
 	// 36.10.8 Status
-	// ==============================================================================================
-	// SERCOM0->     offset: STATUS
-	// 0x40003000U           0x1A
-	//									  16  12  8   4   0
-	//								      |   |   |   |   |
-	(*(volatile uint16_t*)0x4000301AU) = 0b0000000000010000U;
-	// Bits 5:4 – BUSSTATE[1:0] Bus State = 1, IDLE, The Bus state is waiting for a transaction to be initialized
+	SERCOM0_REGS->I2CM.SERCOM_STATUS = SERCOM_I2CM_STATUS_BUSSTATE(SERCOM_I2CM_STATUS_BUSSTATE_IDLE_Val); /* The Bus state is waiting for a transaction to be initialized */
 
-	console("\nConfigured as a I2C Host!");
+	rtt_console("\nConfigured as a I2C Host!");
 }
 
-
-// --------------------------------------------------------------------------------------------------
-// --------------------------------------------------------------------------------------------------
-// --------------------------------------------------------------------------------------------------
-// --------------------------------------------------------------------------------------------------
-// void writeByteI2C().
-
-// SERCOM0 I2C Register Base Address
-#define SERCOM0_I2CM_BASE 0x40003000U
-
-// Helper function to write a single byte and handle ACK/NACK
-// Returns 0 on success (ACK), -1 on error (NACK)
-static int8_t writeByteI2C(uint8_t data)
+// Helper function to issue a STOP condition and wait for it to complete.
+// Returns 0 on success, -1 if the SYNCBUSY wait timed out.
+static int8_t internal_issue_stop(void)
 {
-    volatile uint8_t* INTFLAG = (uint8_t*)(SERCOM0_I2CM_BASE + 0x18);
-    volatile uint16_t* STATUS  = (uint16_t*)(SERCOM0_I2CM_BASE + 0x1A);
-    volatile uint32_t* DATA    = (uint32_t*)(SERCOM0_I2CM_BASE + 0x28);
+    tick_timer_t timeout;
+    int8_t result = 0;
 
-    // Write the next data byte
-    *DATA = data;
+    // 36.10.2 Control B
+    SERCOM0_REGS->I2CM.SERCOM_CTRLB |= SERCOM_I2CM_CTRLB_CMD(3U); /* Issue STOP */
+
+    // 36.10.9 Synchronization Busy
+    tick_timer_start(&timeout, I2C_TIMEOUT_SYNCBUSY_MS);
+    while (((SERCOM0_REGS->I2CM.SERCOM_SYNCBUSY & SERCOM_I2CM_SYNCBUSY_SYSOP_Msk) != 0U) && (tick_timer_running(&timeout) != false)) { /* Wait */ }
+
+    if ((SERCOM0_REGS->I2CM.SERCOM_SYNCBUSY & SERCOM_I2CM_SYNCBUSY_SYSOP_Msk) != 0U) { result = -1; } /* Timed out waiting for STOP to complete */
+
+    return result;
+}
+
+// Helper function to write a single byte and handle ACK/NACK.
+// Returns 0 on success (ACK), -1 on error (NACK or timeout).
+static int8_t internal_write_byte(uint8_t data)
+{
+    tick_timer_t timeout;
+    int8_t result = 0;
+
+    SERCOM0_REGS->I2CM.SERCOM_DATA = SERCOM_I2CM_DATA_DATA(data); /* Write the next data byte */
 
     // Wait for the Host Ready to Transmit flag (Master on Bus) (set after a data byte OR the address is sent).
-    uint32_t waitMillis;
-    uint8_t tenTimes = 10;
-    while (!(*INTFLAG & (1 << 0)) && tenTimes) {if(tenTimes != 10){console("\nStuck here! ID:15");} tenTimes--; waitMillis = millis + 1; while(millis<waitMillis){/* Wait for MB flag */ } }
+    tick_timer_start(&timeout, I2C_TIMEOUT_MB_FLAG_MS);
+    while (((SERCOM0_REGS->I2CM.SERCOM_INTFLAG & SERCOM_I2CM_INTFLAG_MB_Msk) == 0U) && (tick_timer_running(&timeout) != false)) { /* Wait for MB flag */ }
 
+    if ((SERCOM0_REGS->I2CM.SERCOM_INTFLAG & SERCOM_I2CM_INTFLAG_MB_Msk) == 0U)
+    {
+        result = -1; /* Timed out waiting for MB flag */
+    }
     // After the flag is set, check if the client sent a NACK (Not Acknowledge)
-    if (*STATUS & (1 << 2)) { /* Check RXNACK bit 2*/ return -1; /* Error: Client NACK'd*/ }
-    
-    return 0; // Success
+    else if ((SERCOM0_REGS->I2CM.SERCOM_STATUS & SERCOM_I2CM_STATUS_RXNACK_Msk) != 0U) { /* Check RXNACK bit 2 */ result = -1; /* Error: Client NACK'd */ }
+    else { /* ACK received, result stays 0 */ }
+
+    return result;
 }
 
-
-
-
-// --------------------------------------------------------------------------------------------------
-// --------------------------------------------------------------------------------------------------
-// --------------------------------------------------------------------------------------------------
-// --------------------------------------------------------------------------------------------------
-// void sendLightsUpdateI2C().
-
-void sendLightsUpdateI2C()
+void i2c_update_lights(void)
 {
-	if (!sendLightsUpdateFromOutsideInterruptI2C) { return; }
+    tick_timer_t timeout;
+    int8_t result = 0;
+    uint8_t i;
 
-	sendLightsUpdateFromOutsideInterruptI2C = 0;
+    rtt_console("\nSending I2C...");
 
-	console("\nSending I2C...");
-    
-    uint8_t lightData[12] = {
-        (redMainLamps >> 1), (greenMainLamps >> 1), (blueMainLamps >> 1),
-        (redMainLamps & 1) | (redMainLamps >> 1), (greenMainLamps & 1) | (greenMainLamps >> 1), (blueMainLamps & 1) | (blueMainLamps >> 1),
-        (whiteMainLamps >> 1), 0, 0,
-        (whiteMainLamps & 1) | (whiteMainLamps >> 1), 0, 0
+    const uint8_t lightData[12U] = {
+        (uint8_t)(lamp_red   >> 1U), (uint8_t)(lamp_green  >> 1U), (uint8_t)(lamp_blue  >> 1U),
+        (uint8_t)((lamp_red   & 1U) | (lamp_red   >> 1U)), (uint8_t)((lamp_green  & 1U) | (lamp_green  >> 1U)), (uint8_t)((lamp_blue  & 1U) | (lamp_blue  >> 1U)),
+        (uint8_t)(lamp_white >> 1U), 0U, 0U,
+        (uint8_t)((lamp_white & 1U) | (lamp_white >> 1U)), 0U, 0U
     };
 
-    // const uint8_t SLAVE_ADDRESS = 0x0CU; // 0b0001100
-    const uint8_t SLAVE_ADDRESS = 0x14; // 0b0010100
+    const uint8_t SLAVE_ADDRESS = 0x14U; // 0b0010100
 
-    
-    volatile uint32_t* ADDR   = (uint32_t*)(SERCOM0_I2CM_BASE + 0x24);
-    volatile uint16_t* STATUS = (uint16_t*)(SERCOM0_I2CM_BASE + 0x1A);
-    volatile uint32_t* CTRLB  = (uint32_t*)(SERCOM0_I2CM_BASE + 0x04);
-    uint8_t tenTimes = 10;
-    uint32_t waitMillis;
+    // 36.10.8 Status
+    tick_timer_start(&timeout, I2C_TIMEOUT_BUS_IDLE_MS);
+    while (((SERCOM0_REGS->I2CM.SERCOM_STATUS & SERCOM_I2CM_STATUS_BUSSTATE_Msk) != SERCOM_I2CM_STATUS_BUSSTATE_IDLE) && (tick_timer_running(&timeout) != false)) { /* Wait for bus to be IDLE */ }
 
-    // 1. Wait for the bus to be IDLE before starting a new transaction
-    // BUSSTATE bits 5:4 must be 0b01
-    while ((((*STATUS >> 4) & 0x3) != 1) && tenTimes) {if(tenTimes != 10){console("\nStuck here! ID:7");} tenTimes--; waitMillis = millis + 1; while(millis<waitMillis){/* Wait for bus to be IDLE */} }
-    
-    // 2. Issue a START condition by writing the slave address + write bit (0)
-    *ADDR = (SLAVE_ADDRESS << 1) | 0;
-
-    // 3. Wait for the address to be sent and check for ACK/NACK, he MB (Master on Bus) flag will be set after the address is sent.
-    volatile uint8_t* INTFLAG = (uint8_t*)(SERCOM0_I2CM_BASE + 0x18);
-
-    tenTimes = 10;
-    while (!(*INTFLAG & (1 << 0)) && tenTimes) {if(tenTimes != 10){console("\nStuck here! ID:3");} tenTimes--; waitMillis = millis + 1; while(millis<waitMillis){/* Wait for MB flag */ } }
-    // Check for the ACK/NACK.
-    if (*STATUS & (1 << 2)) { *CTRLB |= (3 << 16); console("\nSlave did not ACK address!"); return; }
-
-    // 4. Loop through the data and send it
-
-    // First enable the I2CtoPWM-LP5012RUKR chip. 8.6.1 DEVICE_CONFIG0 bit 6 to 1 = LP50xx enabled.
-    if (writeByteI2C(0x00U) != 0) { *CTRLB |= (3 << 16); console("\nI2C command failed. ID:9"); return; }
-    if (writeByteI2C(0b01000000U) != 0) { *CTRLB |= (3 << 16); console("\nI2C command failed. ID:10"); return; }
-
-     // 5. Wait the last packet to get completely sent and issue the STOP condition afterwards.
-    tenTimes = 10;
-    while (!(*INTFLAG & (1 << 0)) && tenTimes) {if(tenTimes != 10){console("\nStuck here! ID:16");} tenTimes--; waitMillis = millis + 1; while(millis<waitMillis){/* Wait for MB flag */ } }
-    *CTRLB |= (3 << 16); // CMD = 3
-
-    // 6. Wait for the bus to be IDLE again
-    // BUSSTATE bits 5:4 must be 0b01
-    tenTimes = 10;
-    while ((((*STATUS >> 4) & 0x3) != 1) && tenTimes) {if(tenTimes != 10){console("\nStuck here! ID:7");} tenTimes--; waitMillis = millis + 1; while(millis<waitMillis){/* Wait for bus to be IDLE */} }
-    
-    // 7. Issue a second START condition by writing the slave address + write bit (0)
-    *ADDR = (SLAVE_ADDRESS << 1) | 0;
-
-    // 8. Wait for the address to be sent and check for ACK/NACK
-    // The MB (Master on Bus) flag will be set after the address is sent.
-    tenTimes = 10;
-    while (!(*INTFLAG & (1 << 0)) && tenTimes) {if(tenTimes != 10){console("\nStuck here! ID:3");} tenTimes--; waitMillis = millis + 1; while(millis<waitMillis){/* Wait for MB flag */ } }
-    // Check for the ACK/NACK.
-    if (*STATUS & (1 << 2)) { *CTRLB |= (3 << 16); console("\nSlave did not ACK address!"); return; }
-
-    // 9. Set the register to the fist color register.
-	if (writeByteI2C(0x0BU) != 0) { *CTRLB |= (3 << 16); console("\nI2C command failed. ID:2"); return; }
-
-    // 9. Loop through the color data writing to registers OUT0_COLOR 0Bh , OUT1_COLOR 0Ch etc.
-    for (int i = 0; i < 12; i++)
+    if ((SERCOM0_REGS->I2CM.SERCOM_STATUS & SERCOM_I2CM_STATUS_BUSSTATE_Msk) != SERCOM_I2CM_STATUS_BUSSTATE_IDLE)
     {
-        // Then the value.
-        if (writeByteI2C( lightData[i] ) != 0) { *CTRLB |= (3 << 16); console("\nI2C command failed. ID:4"); return; }
+        rtt_console("\nI2C bus did not become IDLE. Will retry.");
+        result = -1;
     }
 
-    // 10. Wait the last packet to get completely sent and issue the STOP condition afterwards.
-    tenTimes = 10;
-    while (!(*INTFLAG & (1 << 0)) && tenTimes) {if(tenTimes != 10){console("\nStuck here! ID:15");} tenTimes--; waitMillis = millis + 1; while(millis<waitMillis){/* Wait for MB flag */ } }
-    *CTRLB |= (3 << 16); // CMD = 3
+    if (result == 0)
+    {
+        // 36.10.10 Address
+        SERCOM0_REGS->I2CM.SERCOM_ADDR = SERCOM_I2CM_ADDR_ADDR((uint32_t)((uint32_t)(SLAVE_ADDRESS << 1U) | 0U)); /* Issue START + slave address + write bit */
 
-    console("\nLights I2C command sent!");
+        // 36.10.7 Interrupt Flag Status and Clear
+        tick_timer_start(&timeout, I2C_TIMEOUT_MB_FLAG_MS);
+        while (((SERCOM0_REGS->I2CM.SERCOM_INTFLAG & SERCOM_I2CM_INTFLAG_MB_Msk) == 0U) && (tick_timer_running(&timeout) != false)) { /* Wait for MB flag: address sent */ }
+
+        // 36.10.8 Status
+        if ((SERCOM0_REGS->I2CM.SERCOM_INTFLAG & SERCOM_I2CM_INTFLAG_MB_Msk) == 0U)
+        {
+            rtt_console("\nTimeout waiting for address ACK. Will retry.");
+            result = -1;
+        }
+        else if ((SERCOM0_REGS->I2CM.SERCOM_STATUS & SERCOM_I2CM_STATUS_RXNACK_Msk) != 0U)
+        {
+            (void)internal_issue_stop();
+            rtt_console("\nSlave did not ACK address!");
+            result = -1;
+        }
+        else { /* Address ACKed, continue */ }
+    }
+
+    // First enable the I2C-to-PWM LP5012RUKR chip. 8.6.1 DEVICE_CONFIG0 bit 6 to 1 = LP50xx enabled.
+    if (result == 0)
+    {
+        if (internal_write_byte(0x00U) != 0) { (void)internal_issue_stop(); rtt_console("\nI2C command failed. ID:9");  result = -1; }
+    }
+
+    if (result == 0)
+    {
+        if (internal_write_byte(0x40U) != 0) { (void)internal_issue_stop(); rtt_console("\nI2C command failed. ID:10"); result = -1; }
+    }
+
+    if (result == 0)
+    {
+        // 36.10.7 Interrupt Flag Status and Clear
+        tick_timer_start(&timeout, I2C_TIMEOUT_MB_FLAG_MS);
+        while (((SERCOM0_REGS->I2CM.SERCOM_INTFLAG & SERCOM_I2CM_INTFLAG_MB_Msk) == 0U) && (tick_timer_running(&timeout) != false)) { /* Wait for MB flag: last byte sent */ }
+        // 36.10.2 Control B / 36.10.9 Synchronization Busy
+        (void)internal_issue_stop();
+    }
+
+    if (result == 0)
+    {
+        // 36.10.8 Status
+        tick_timer_start(&timeout, I2C_TIMEOUT_BUS_IDLE_MS);
+        while (((SERCOM0_REGS->I2CM.SERCOM_STATUS & SERCOM_I2CM_STATUS_BUSSTATE_Msk) != SERCOM_I2CM_STATUS_BUSSTATE_IDLE) && (tick_timer_running(&timeout) != false)) { /* Wait for bus to be IDLE */ }
+
+        if ((SERCOM0_REGS->I2CM.SERCOM_STATUS & SERCOM_I2CM_STATUS_BUSSTATE_Msk) != SERCOM_I2CM_STATUS_BUSSTATE_IDLE)
+        {
+            rtt_console("\nI2C bus did not become IDLE. Will retry.");
+            result = -1;
+        }
+    }
+
+    if (result == 0)
+    {
+        // 36.10.10 Address
+        SERCOM0_REGS->I2CM.SERCOM_ADDR = SERCOM_I2CM_ADDR_ADDR((uint32_t)((uint32_t)(SLAVE_ADDRESS << 1U) | 0U)); /* Issue START + slave address + write bit */
+
+        // 36.10.7 Interrupt Flag Status and Clear
+        tick_timer_start(&timeout, I2C_TIMEOUT_MB_FLAG_MS);
+        while (((SERCOM0_REGS->I2CM.SERCOM_INTFLAG & SERCOM_I2CM_INTFLAG_MB_Msk) == 0U) && (tick_timer_running(&timeout) != false)) { /* Wait for MB flag: address sent */ }
+
+        // 36.10.8 Status
+        if ((SERCOM0_REGS->I2CM.SERCOM_INTFLAG & SERCOM_I2CM_INTFLAG_MB_Msk) == 0U)
+        {
+            rtt_console("\nTimeout waiting for address ACK. Will retry.");
+            result = -1;
+        }
+        else if ((SERCOM0_REGS->I2CM.SERCOM_STATUS & SERCOM_I2CM_STATUS_RXNACK_Msk) != 0U)
+        {
+            (void)internal_issue_stop();
+            rtt_console("\nSlave did not ACK address!");
+            result = -1;
+        }
+        else { /* Address ACKed, continue */ }
+    }
+
+    // Set the register pointer to the first color register OUT0_COLOR (0x0B).
+    if (result == 0)
+    {
+        if (internal_write_byte(0x0BU) != 0) { (void)internal_issue_stop(); rtt_console("\nI2C command failed. ID:2"); result = -1; }
+    }
+
+    // Loop through the color data writing to registers OUT0_COLOR 0x0B, OUT1_COLOR 0x0C, etc.
+    for (i = 0U; (i < 12U) && (result == 0); i++)
+    {
+        if (internal_write_byte(lightData[i]) != 0) { (void)internal_issue_stop(); rtt_console("\nI2C command failed. ID:4"); result = -1; }
+    }
+
+    if (result == 0)
+    {
+        // 36.10.7 Interrupt Flag Status and Clear
+        tick_timer_start(&timeout, I2C_TIMEOUT_MB_FLAG_MS);
+        while (((SERCOM0_REGS->I2CM.SERCOM_INTFLAG & SERCOM_I2CM_INTFLAG_MB_Msk) == 0U) && (tick_timer_running(&timeout) != false)) { /* Wait for MB flag: last byte sent */ }
+        // 36.10.2 Control B / 36.10.9 Synchronization Busy
+        (void)internal_issue_stop();
+
+        i2c_lights_update_pending = false; /* Clear flag only on full success */
+        rtt_console("\nLights I2C command sent!");
+    }
+    else
+    {
+        rtt_console("\nI2C transaction failed. Will retry next cycle.");
+    }
 }
 
-// --------------------------------------------------------------------------------------------------
-// --------------------------------------------------------------------------------------------------
-// --------------------------------------------------------------------------------------------------
-// --------------------------------------------------------------------------------------------------
-// INTERRUPTS (DISABLED)
-
-
-void interruptI2CAMATCH() { dummyHandler(); } 
-void interruptI2CDRDY() { dummyHandler(); }
-void interruptI2CPREC() { dummyHandler(); }
+void i2c_setup(void)
+{
+	internal_setup_pins();
+	internal_setup_conf_host();
+}

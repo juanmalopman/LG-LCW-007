@@ -28,5 +28,5 @@ void gpio_setup(void)
 void gpio_toggle_led(void)
 {
 	// 32.8.8 Data Output Value Toggle.
-	PORT_REGS->GROUP[1].PORT_OUTTGL = led_pin; // LED pin toggle.
+	PORT_REGS->GROUP[1].PORT_OUTTGL = led_pin; /* LED pin toggle */
 }
