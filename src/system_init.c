@@ -4,6 +4,7 @@
 //
 
 #include "framework.h"
+#include "main.h"
 
 
 //
@@ -209,4 +210,7 @@ void system_init_mcu(void)
 	
 	// 5: Disable all non-essential clocks, leaving GPIO (PORT) and Ethernet (GMAC) active.
 	internal_disable_unused_clks();
+
+	// 6: Call main();
+	main();
 }

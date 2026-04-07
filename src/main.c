@@ -24,11 +24,8 @@ static void internal_housekeeping(void);
 // FUNCTIONS
 //
 
-// No Reset_Handler(). This is the very entry of the program.
 int main(void)
 {
-	system_init_mcu(); /* Initialize the SAM3 system */
-
 	tick_setup(); /* Configure SysTick for 1ms interrupts */
 
 	gpio_setup(); /* Turn on LED on pin 25 */

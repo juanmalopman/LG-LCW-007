@@ -15,7 +15,6 @@
 #include "system_init.h"
 #include "critical_section.h"
 #include "rtt.h"
-#include "interrupts.h"
 #include "ethernet.h"
 #include "i2c.h"
 #include "lights.h"
