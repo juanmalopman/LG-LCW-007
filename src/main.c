@@ -4,7 +4,6 @@
 //
 
 #include "framework.h"
-#include "vector_table.h"
 #include "system_init.h"
 #include "rtt.h"
 #include "ethernet.h"

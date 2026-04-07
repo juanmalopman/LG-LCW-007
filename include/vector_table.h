@@ -6,6 +6,7 @@
 
 #include "system_init.h"
 #include "tick.h"
+#include "ethernet.h"
 
 //
 // INLINE FUNCTIONS

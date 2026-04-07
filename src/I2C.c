@@ -5,6 +5,7 @@
 #include "framework.h"
 #include "tick.h"
 #include "ethernet.h"
+#include "rtt.h"
 
 //
 // CONSTANTS

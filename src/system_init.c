@@ -5,6 +5,7 @@
 
 #include "framework.h"
 #include "main.h"
+#include "vector_table.h"
 
 
 //

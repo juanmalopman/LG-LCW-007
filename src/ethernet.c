@@ -6,6 +6,7 @@
 #include "tick.h"
 #include "secrets.h"
 #include "ethernet.h"
+#include "rtt.h"
 
 //
 // CONSTANTS
