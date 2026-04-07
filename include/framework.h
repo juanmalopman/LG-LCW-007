@@ -17,7 +17,6 @@
 #include "rtt.h"
 #include "ethernet.h"
 #include "i2c.h"
-#include "lights.h"
 
 
 
