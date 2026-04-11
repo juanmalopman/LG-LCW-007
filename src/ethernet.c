@@ -81,15 +81,23 @@ constexpr uint16_t ETH_TCP_OFF_WINDOW        = 14U; /* Window size */
 constexpr uint16_t ETH_TCP_OFF_CHECKSUM      = 16U; /* Checksum */
 constexpr uint16_t ETH_TCP_OFF_URGENT        = 18U; /* Urgent pointer */
 
-/* GMAC PHY Maintenance Register — read operation for PHY register 0 (Basic Control) */
-constexpr uint32_t ETH_MAN_READ_PHY_REG0 =
+/* GMAC PHY Maintenance Register — WRITE operation for PHY register 0 (Basic Control) */
+constexpr uint32_t ETH_MAN_WRITE_PHY_REG0 =
     GMAC_MAN_CLTTO_Msk                |   /* Bit 30 — CLTTO: Clause 22 operation */
-    GMAC_MAN_OP(2U)                   |   /* Bits 29:28 — OP = 0b10: Read */
+    GMAC_MAN_OP(1U)                   |   /* Bits 29:28 — OP = 0b01: Write */
     GMAC_MAN_PHYA(0U)                 |   /* Bits 27:23 — PHYA = 0: broadcast address */
     GMAC_MAN_REGA(0U)                 |   /* Bits 22:18 — REGA = 0: Basic Control register */
     GMAC_MAN_WTN(2U);                     /* Bits 17:16 — WTN = 0b10: mandatory fixed value */
 
-/* GMAC PHY Maintenance Register — read operation for PHY register 1 (Basic Status) */
+/* GMAC PHY Maintenance Register — READ operation for PHY register 0 (Basic Control) */
+constexpr uint32_t ETH_MAN_READ_PHY_REG0 =
+    GMAC_MAN_CLTTO_Msk                |   /* Bit 30 — CLTTO: Clause 22 operation */
+    GMAC_MAN_OP(2U)                   |   /* Bits 29:28 — OP = 0b01: Read */
+    GMAC_MAN_PHYA(0U)                 |   /* Bits 27:23 — PHYA = 0: broadcast address */
+    GMAC_MAN_REGA(0U)                 |   /* Bits 22:18 — REGA = 0: Basic Control register */
+    GMAC_MAN_WTN(2U);                     /* Bits 17:16 — WTN = 0b10: mandatory fixed value */
+
+/* GMAC PHY Maintenance Register — READ operation for PHY register 1 (Basic Status) */
 constexpr uint32_t ETH_MAN_READ_PHY_REG1 =
     GMAC_MAN_CLTTO_Msk                |   /* Bit 30 — CLTTO: Clause 22 operation */
     GMAC_MAN_OP(2U)                   |   /* Bits 29:28 — OP = 0b10: Read */
@@ -97,11 +105,17 @@ constexpr uint32_t ETH_MAN_READ_PHY_REG1 =
     GMAC_MAN_REGA(1U)                 |   /* Bits 22:18 — REGA = 1: Basic Status register */
     GMAC_MAN_WTN(2U);                     /* Bits 17:16 — WTN = 0b10: mandatory fixed value */
 
+/* PHY Basic Control (REG0) bit positions */
+constexpr uint32_t ETH_PHY_REG0_FULLDUP_Pos     = 8U;  /* Bit 8 — Full-Duplex enable */
+constexpr uint32_t ETH_PHY_REG0_AUTONEG_EN_Pos  = 12U; /* Bit 12 — Auto-Negotiation enable */
+
 /* PHY Basic Status register (REG1) bit positions */
 constexpr uint32_t ETH_PHY_REG1_LINK_UP_Pos     = 2U;  /* Bit 2 — Link Status: 1 = link up */
-constexpr uint32_t ETH_PHY_REG1_AUTONEG_EN_Pos  = 12U; /* Bit 12 — Auto-Negotiation Enable */
-constexpr uint32_t ETH_PHY_REG1_SPEED_100_Pos   = 13U; /* Bit 13 — 100BASE-TX full-duplex capable */
-constexpr uint32_t ETH_PHY_REG1_FULLDUP_Pos     = 8U;  /* Bit 8 — Full-Duplex capable */
+constexpr uint32_t ETH_PHY_REG1_SPEED_100_FULL_Pos  = 14U; /* Bit 14 — 100BASE-TX full-duplex capable */
+constexpr uint32_t ETH_PHY_REG1_SPEED_100_HALF_Pos  = 13U; /* Bit 13 — 100BASE-TX half-duplex capable */
+constexpr uint32_t ETH_PHY_REG1_SPEED_10_FULL_Pos   = 12U; /* Bit 12 — 10BASE-TX full-duplex capable */
+constexpr uint32_t ETH_PHY_REG1_SPEED_10_HALF_Pos   = 11U; /* Bit 11 — 10BASE-TX half-duplex capable */
+
 
 /* NVIC register addresses for GMAC (IRQ 84) */
 /* IRQ 84: register index = 84 / 32 = 2, bit position = 84 % 32 = 20 */
@@ -116,7 +130,7 @@ constexpr uint32_t ETH_TIMEOUT_TX_COMPLETE_MS   = 100U;
 /* Timeout budget for PHY MDIO idle polling (ms) */
 constexpr uint32_t ETH_TIMEOUT_MDIO_IDLE_MS     = 100U;
 /* Timeout budget for link check loop (ms) */
-constexpr uint32_t ETH_TIMEOUT_LINK_CHECK_MS    = 1000U;
+constexpr uint32_t ETH_TIMEOUT_LINK_CHECK_MS    = 5000U;
 /* Pause between link polling attempts (ms) */
 constexpr uint32_t ETH_TIMEOUT_LINK_RETRY_MS    = 50U;
 
@@ -231,13 +245,13 @@ static bool internal_tx_wait_complete(const char *context)
 
 /*
  * Write the 14-byte Ethernet header into tx_buffer[0..13].
- * Copies dst_mac into bytes 0..5, macMCU into bytes 6..11, and writes ethertype
+ * Copies dst_mac into bytes 0..5, mac_mcu into bytes 6..11, and writes ethertype
  * big-endian into bytes 12..13.
  */
 static void internal_build_eth_header(const uint8_t *dst_mac, uint16_t ethertype)
 {
     for (uint32_t i = 0U; i < 6U; i++) { tx_buffer[i]      = dst_mac[i]; }
-    for (uint32_t i = 0U; i < 6U; i++) { tx_buffer[i + 6U] = macMCU[i]; }
+    for (uint32_t i = 0U; i < 6U; i++) { tx_buffer[i + 6U] = mac_mcu[i]; }
     tx_buffer[12U] = (uint8_t)(ethertype >> 8U);
     tx_buffer[13U] = (uint8_t)(ethertype & 0xFFU);
 }
@@ -265,6 +279,7 @@ static void internal_build_ipv4_header(uint16_t total_ip_len, uint8_t protocol,
 void ethernet_setup(void)
 {
     internal_setup_pins();
+    // setupConfGMAC();
     internal_setup_conf();
     ip_has_been_broadcasted = false;
 }
@@ -286,33 +301,37 @@ static void internal_setup_pins(void)
 
     // 32.8.13 Peripheral Multiplexing n
     // PORTA PMUX registers: base 0x41008000, offset 0x30 + n (one byte per pin pair)
-    PORT_REGS->GROUP[0].PORT_PMUX[6] = PORT_PMUX_PMUXO(MUX_PA13L_GMAC_GRX0) |    /* PA13 → peripheral L (GRX0) */
-                                       PORT_PMUX_PMUXE(MUX_PA12L_GMAC_GRX1);      /* PA12 → peripheral L (GRX1) */
+    PORT_REGS->GROUP[0].PORT_PMUX[6] = PORT_PMUX_PMUXO(MUX_PA13L_GMAC_GRX0) |   /* PA13 → peripheral L (GRX0) */
+                                       PORT_PMUX_PMUXE(MUX_PA12L_GMAC_GRX1);    /* PA12 → peripheral L (GRX1) */
 
-    PORT_REGS->GROUP[0].PORT_PMUX[7] = PORT_PMUX_PMUXO(MUX_PA15L_GMAC_GRXER) |   /* PA15 → peripheral L (RXER) */
-                                       PORT_PMUX_PMUXE(MUX_PA14L_GMAC_GTXCK);    /* PA14 → peripheral L (GTXCK) */
+    PORT_REGS->GROUP[0].PORT_PMUX[7] = PORT_PMUX_PMUXO(MUX_PA15L_GMAC_GRXER) |  /* PA15 → peripheral L (RXER) */
+                                       PORT_PMUX_PMUXE(MUX_PA14L_GMAC_GTXCK);   /* PA14 → peripheral L (GTXCK) */
 
-    PORT_REGS->GROUP[0].PORT_PMUX[8] = PORT_PMUX_PMUXO(MUX_PA17L_GMAC_GTXEN) |   /* PA17 → peripheral L (TXEN) */
-                                       PORT_PMUX_PMUXE(MUX_PA16L_GMAC_GRXDV);    /* PA16 → peripheral L (GRXDV) */
+    PORT_REGS->GROUP[0].PORT_PMUX[8] = PORT_PMUX_PMUXO(MUX_PA17L_GMAC_GTXEN) |  /* PA17 → peripheral L (TXEN) */
+                                       PORT_PMUX_PMUXE(MUX_PA16L_GMAC_GRXDV);   /* PA16 → peripheral L (GRXDV) */
 
-    PORT_REGS->GROUP[0].PORT_PMUX[9] = PORT_PMUX_PMUXO(MUX_PA19L_GMAC_GTX1) |    /* PA19 → peripheral L (TXD1) */
-                                       PORT_PMUX_PMUXE(MUX_PA18L_GMAC_GTX0);      /* PA18 → peripheral L (TXD0) */
+    PORT_REGS->GROUP[0].PORT_PMUX[9] = PORT_PMUX_PMUXO(MUX_PA19L_GMAC_GTX1) |   /* PA19 → peripheral L (TXD1) */
+                                       PORT_PMUX_PMUXE(MUX_PA18L_GMAC_GTX0);    /* PA18 → peripheral L (TXD0) */
 
-    // PORTB PMUX registers: base 0x41008080, offset 0x30 + n
-    PORT_REGS->GROUP[1].PORT_PMUX[7] = PORT_PMUX_PMUXO(MUX_PB15L_GMAC_GMDIO) |   /* PB15 → peripheral L (MDIO) */
-                                       PORT_PMUX_PMUXE(MUX_PB14L_GMAC_GMDC);      /* PB14 → peripheral L (MDC) */
+    // PMUX — index is port-relative pin / 2 (16 bits per pin).
+    PORT_REGS->GROUP[0].PORT_PMUX[(PIN_PA12L_GMAC_GRX1  % 32) / 2] = PORT_PMUX_PMUXO(MUX_PA13L_GMAC_GRX0)  | PORT_PMUX_PMUXE(MUX_PA12L_GMAC_GRX1);
+    PORT_REGS->GROUP[0].PORT_PMUX[(PIN_PA14L_GMAC_GTXCK % 32) / 2] = PORT_PMUX_PMUXO(MUX_PA15L_GMAC_GRXER) | PORT_PMUX_PMUXE(MUX_PA14L_GMAC_GTXCK);
+    PORT_REGS->GROUP[0].PORT_PMUX[(PIN_PA16L_GMAC_GRXDV % 32) / 2] = PORT_PMUX_PMUXO(MUX_PA17L_GMAC_GTXEN) | PORT_PMUX_PMUXE(MUX_PA16L_GMAC_GRXDV);
+    PORT_REGS->GROUP[0].PORT_PMUX[(PIN_PA18L_GMAC_GTX0  % 32) / 2] = PORT_PMUX_PMUXO(MUX_PA19L_GMAC_GTX1)  | PORT_PMUX_PMUXE(MUX_PA18L_GMAC_GTX0);
+    PORT_REGS->GROUP[1].PORT_PMUX[(PIN_PB14L_GMAC_GMDC  % 32) / 2] = PORT_PMUX_PMUXO(MUX_PB15L_GMAC_GMDIO) | PORT_PMUX_PMUXE(MUX_PB14L_GMAC_GMDC);
 
-    // 32.8.13 Peripheral Multiplexing n — enable mux and input buffer for each pin
-    PORT_REGS->GROUP[0].PORT_PINCFG[PIN_PA12L_GMAC_GRX1]   = PORT_PINCFG_PMUXEN_Msk | PORT_PINCFG_INEN_Msk;
-    PORT_REGS->GROUP[0].PORT_PINCFG[PIN_PA13L_GMAC_GRX0]   = PORT_PINCFG_PMUXEN_Msk | PORT_PINCFG_INEN_Msk;
-    PORT_REGS->GROUP[0].PORT_PINCFG[PIN_PA14L_GMAC_GTXCK]  = PORT_PINCFG_PMUXEN_Msk | PORT_PINCFG_INEN_Msk;
-    PORT_REGS->GROUP[0].PORT_PINCFG[PIN_PA15L_GMAC_GRXER]  = PORT_PINCFG_PMUXEN_Msk | PORT_PINCFG_INEN_Msk;
-    PORT_REGS->GROUP[0].PORT_PINCFG[PIN_PA16L_GMAC_GRXDV]  = PORT_PINCFG_PMUXEN_Msk | PORT_PINCFG_INEN_Msk;
-    PORT_REGS->GROUP[0].PORT_PINCFG[PIN_PA17L_GMAC_GTXEN]  = PORT_PINCFG_PMUXEN_Msk | PORT_PINCFG_INEN_Msk;
-    PORT_REGS->GROUP[0].PORT_PINCFG[PIN_PA18L_GMAC_GTX0]   = PORT_PINCFG_PMUXEN_Msk | PORT_PINCFG_INEN_Msk;
-    PORT_REGS->GROUP[0].PORT_PINCFG[PIN_PA19L_GMAC_GTX1]   = PORT_PINCFG_PMUXEN_Msk | PORT_PINCFG_INEN_Msk;
-    PORT_REGS->GROUP[1].PORT_PINCFG[PIN_PB14L_GMAC_GMDC]   = PORT_PINCFG_PMUXEN_Msk | PORT_PINCFG_INEN_Msk;
-    PORT_REGS->GROUP[1].PORT_PINCFG[PIN_PB15L_GMAC_GMDIO]  = PORT_PINCFG_PMUXEN_Msk | PORT_PINCFG_INEN_Msk;
+    // 32.8.13 Peripheral Multiplexing n — enable mux and input buffer for each pin.
+    // PINCFG — index is port-relative pin number.
+    PORT_REGS->GROUP[0].PORT_PINCFG[PIN_PA12L_GMAC_GRX1  % 32] = PORT_PINCFG_PMUXEN_Msk | PORT_PINCFG_INEN_Msk;
+    PORT_REGS->GROUP[0].PORT_PINCFG[PIN_PA13L_GMAC_GRX0  % 32] = PORT_PINCFG_PMUXEN_Msk | PORT_PINCFG_INEN_Msk;
+    PORT_REGS->GROUP[0].PORT_PINCFG[PIN_PA14L_GMAC_GTXCK % 32] = PORT_PINCFG_PMUXEN_Msk | PORT_PINCFG_INEN_Msk;
+    PORT_REGS->GROUP[0].PORT_PINCFG[PIN_PA15L_GMAC_GRXER % 32] = PORT_PINCFG_PMUXEN_Msk | PORT_PINCFG_INEN_Msk;
+    PORT_REGS->GROUP[0].PORT_PINCFG[PIN_PA16L_GMAC_GRXDV % 32] = PORT_PINCFG_PMUXEN_Msk | PORT_PINCFG_INEN_Msk;
+    PORT_REGS->GROUP[0].PORT_PINCFG[PIN_PA17L_GMAC_GTXEN % 32] = PORT_PINCFG_PMUXEN_Msk | PORT_PINCFG_INEN_Msk;
+    PORT_REGS->GROUP[0].PORT_PINCFG[PIN_PA18L_GMAC_GTX0  % 32] = PORT_PINCFG_PMUXEN_Msk | PORT_PINCFG_INEN_Msk;
+    PORT_REGS->GROUP[0].PORT_PINCFG[PIN_PA19L_GMAC_GTX1  % 32] = PORT_PINCFG_PMUXEN_Msk | PORT_PINCFG_INEN_Msk;
+    PORT_REGS->GROUP[1].PORT_PINCFG[PIN_PB14L_GMAC_GMDC  % 32] = PORT_PINCFG_PMUXEN_Msk | PORT_PINCFG_INEN_Msk;
+    PORT_REGS->GROUP[1].PORT_PINCFG[PIN_PB15L_GMAC_GMDIO % 32] = PORT_PINCFG_PMUXEN_Msk | PORT_PINCFG_INEN_Msk;
 }
 
 static void internal_setup_conf(void)
@@ -325,8 +344,10 @@ static void internal_setup_conf(void)
                              GMAC_NCFGR_JFRAME_Msk | /* Bit 3 — JFRAME: accept jumbo frames up to 10240 bytes */
                              GMAC_NCFGR_SPD_Msk;     /* Bit 0 — SPD: 100 Mbps operation */
 
-    // 24.9.14 GMAC PHY Maintenance Register — issue a Clause 22 read of PHY Basic Control (reg 0)
-    GMAC_REGS->GMAC_MAN = ETH_MAN_READ_PHY_REG0;
+    // 24.9.14 GMAC PHY Maintenance Register — issue a Clause 22 write of PHY Basic Control (REG 0)
+    GMAC_REGS->GMAC_MAN =   ETH_MAN_WRITE_PHY_REG0                  |
+                            (1UL << ETH_PHY_REG0_AUTONEG_EN_Pos)    |   /* Enable auto-negotiation */
+                            (1UL << ETH_PHY_REG0_FULLDUP_Pos);          /* Enable full-duplex */
 
     uint32_t timeoutMillis = millis + ETH_TIMEOUT_MDIO_IDLE_MS;
 
@@ -338,15 +359,27 @@ static void internal_setup_conf(void)
         rtt_console("\nError setting GMAC up.");
     }
 
-    // 24.9.14 GMAC PHY Maintenance Register — read back PHY Basic Control register data
-    if ((GMAC_REGS->GMAC_MAN & (1UL << ETH_PHY_REG1_SPEED_100_Pos)) != 0U) { rtt_console("\nGMAC: Speed 100Mbps"); }
-    else                                                                      { rtt_console("\nGMAC: Speed 10Mbps");  }
+    // 24.9.14 GMAC PHY Maintenance Register — issue a Clause 22 read of PHY Basic Control (REG 0)
+    GMAC_REGS->GMAC_MAN =   ETH_MAN_READ_PHY_REG0;
 
-    if ((GMAC_REGS->GMAC_MAN & (1UL << ETH_PHY_REG1_AUTONEG_EN_Pos)) != 0U) { rtt_console("\nGMAC: Auto-Negotiation Enabled");  }
-    else                                                                       { rtt_console("\nGMAC: Auto-Negotiation Disabled"); }
+    timeoutMillis = millis + ETH_TIMEOUT_MDIO_IDLE_MS;
 
-    if ((GMAC_REGS->GMAC_MAN & (1UL << ETH_PHY_REG1_FULLDUP_Pos)) != 0U) { rtt_console("\nGMAC: Full-duplex"); }
-    else                                                                    { rtt_console("\nGMAC: Half-duplex"); }
+    // 24.9.3 GMAC Network Status Register — wait for the PHY management logic to become idle
+    while (((GMAC_REGS->GMAC_NSR & GMAC_NSR_IDLE_Msk) == 0U) && (millis <= timeoutMillis)) { /* Wait */ }
+
+    if ((GMAC_REGS->GMAC_NSR & GMAC_NSR_IDLE_Msk) == 0U)
+    {
+        rtt_console("\nError reading PHY Basic Control register (REG 0).");
+    }
+    else
+    {
+        // 24.9.14 GMAC PHY Maintenance Register — read back PHY Basic Control register data
+        if ((GMAC_REGS->GMAC_MAN & (1UL << ETH_PHY_REG0_AUTONEG_EN_Pos)) != 0U) { rtt_console("\nGMAC: Auto-Negotiation requested.");  }
+        else                                                                    { rtt_console("\nGMAC: Auto-Negotiation not requested."); }
+
+        if ((GMAC_REGS->GMAC_MAN & (1UL << ETH_PHY_REG0_FULLDUP_Pos)) != 0U)    { rtt_console("\nGMAC: Full-duplex capability requested."); }
+        else                                                                    { rtt_console("\nGMAC: Half-duplex capability requested."); }
+    }
 
     // -----------------------------------------------------------------------
     // Configure RX descriptor ring
@@ -380,13 +413,13 @@ static void internal_setup_conf(void)
     // -----------------------------------------------------------------------
     // Program our MAC address into Specific Address register 0
     // -----------------------------------------------------------------------
-    uint32_t sab0 = ((uint32_t)macMCU[3] << 24U) |
-                    ((uint32_t)macMCU[2] << 16U) |
-                    ((uint32_t)macMCU[1] <<  8U) |
-                     (uint32_t)macMCU[0];
+    uint32_t sab0 = ((uint32_t)mac_mcu[3] << 24U) |
+                    ((uint32_t)mac_mcu[2] << 16U) |
+                    ((uint32_t)mac_mcu[1] <<  8U) |
+                     (uint32_t)mac_mcu[0];
 
-    uint32_t sat0 = ((uint32_t)macMCU[5] << 8U) |
-                     (uint32_t)macMCU[4];
+    uint32_t sat0 = ((uint32_t)mac_mcu[5] << 8U) |
+                     (uint32_t)mac_mcu[4];
 
     // 24.9.22 GMAC Specific Address n Bottom Register (SAB0)
     GMAC_REGS->SA[0].GMAC_SAB = sab0; /* Bits 31:0 — lower 4 bytes of MAC address */
@@ -424,7 +457,13 @@ void ethernet_check_link(void)
         {
             if (!ip_has_been_broadcasted)
             {
-                rtt_console("\nGMAC: Link is up");
+                if      ((GMAC_REGS->GMAC_MAN & (1UL << ETH_PHY_REG1_SPEED_100_FULL_Pos)) != 0U)    { rtt_console("\nGMAC: Speed 100Mbps Full-duplex"); }
+                else if ((GMAC_REGS->GMAC_MAN & (1UL << ETH_PHY_REG1_SPEED_100_HALF_Pos)) != 0U)    { rtt_console("\nGMAC: Speed 100Mbps Half-duplex"); }
+                else if ((GMAC_REGS->GMAC_MAN & (1UL << ETH_PHY_REG1_SPEED_10_FULL_Pos)) != 0U)     { rtt_console("\nGMAC: Speed 10Mbps Full-duplex"); }
+                else if ((GMAC_REGS->GMAC_MAN & (1UL << ETH_PHY_REG1_SPEED_10_HALF_Pos)) != 0U)     { rtt_console("\nGMAC: Speed 10Mbps Half-duplex"); }
+                else                                                                                { rtt_console("\nGMAC: Couldn't query negotiated speed and duplex"); }
+
+                rtt_console("\nGMAC: Link is up !");
                 if (internal_broadcast_static_ip())
                 {
                     internal_start_listening();
@@ -446,7 +485,7 @@ static bool internal_broadcast_static_ip(void)
 {
     // --- Ethernet header (14 bytes) ---
     for (uint32_t i = 0U; i < 6U; i++) { tx_buffer[i]       = 0xFFU; }     /* Destination: broadcast */
-    for (uint32_t i = 0U; i < 6U; i++) { tx_buffer[i + 6U]  = macMCU[i]; } /* Source: our MAC */
+    for (uint32_t i = 0U; i < 6U; i++) { tx_buffer[i + 6U]  = mac_mcu[i]; } /* Source: our MAC */
     tx_buffer[12U] = (uint8_t)(ETH_ETHERTYPE_ARP >> 8U);
     tx_buffer[13U] = (uint8_t)(ETH_ETHERTYPE_ARP & 0xFFU);
 
@@ -457,10 +496,10 @@ static bool internal_broadcast_static_ip(void)
     tx_buffer[19U] = 4U;                             /* Protocol Address Length */
     tx_buffer[20U] = ETH_ARP_OPCODE_REQUEST_HI;
     tx_buffer[21U] = ETH_ARP_OPCODE_REQUEST_LO;     /* Opcode: Request */
-    for (uint32_t i = 0U; i < 6U; i++) { tx_buffer[i + 22U] = macMCU[i]; } /* Sender MAC */
-    for (uint32_t i = 0U; i < 4U; i++) { tx_buffer[i + 28U] = ipMCU[i];  } /* Sender IP */
+    for (uint32_t i = 0U; i < 6U; i++) { tx_buffer[i + 22U] = mac_mcu[i]; } /* Sender MAC */
+    for (uint32_t i = 0U; i < 4U; i++) { tx_buffer[i + 28U] = ip_mcu[i];  } /* Sender IP */
     for (uint32_t i = 0U; i < 6U; i++) { tx_buffer[i + 32U] = 0x00U;     } /* Target MAC: don't care */
-    for (uint32_t i = 0U; i < 4U; i++) { tx_buffer[i + 38U] = ipMCU[i];  } /* Target IP: our IP → gARP */
+    for (uint32_t i = 0U; i < 4U; i++) { tx_buffer[i + 38U] = ip_mcu[i];  } /* Target IP: our IP → gARP */
 
     // Set TX descriptor: frame length + Last Buffer flag; CPU releases ownership (USED = 0)
     tx_descriptor.status = (uint32_t)ETH_ARP_FRAME_LEN | ETH_TXDESC_LAST_BUF_Msk;
@@ -540,6 +579,7 @@ void ethernet_interrupt_gmac(void)
 
         uint32_t status = desc->status;
 
+
         // ============================================================
         // SAFETY CHECK: GMAC DMA Fragmentation
         // ============================================================
@@ -595,6 +635,7 @@ void ethernet_interrupt_gmac(void)
         }
         else if (etherType == ETH_ETHERTYPE_ARP)
         {
+            rtt_console("\nIt's an ARP packet!");
             internal_process_packet_arp(buf);
             desc->address &= ~ETH_RXDESC_OWNERSHIP_Msk; /* Release buffer back to GMAC */
         }
@@ -607,7 +648,7 @@ void ethernet_interrupt_gmac(void)
     }
 
     // 24.9.10 GMAC Interrupt Status Register — clear RCOMP after processing all queued packets
-    CONSUME_REG_READ(GMAC_REGS->GMAC_ISR); /* Side-effect read to flush */
+    // CONSUME_REG_READ(GMAC_REGS->GMAC_ISR); /* Side-effect read to flush */
 }
 
 static void internal_process_packet_ip(rx_desc_gmac_t *desc, uint8_t *buf)
@@ -662,7 +703,7 @@ static void internal_process_packet_tcp(rx_desc_gmac_t *desc, uint8_t *buf)
     uint32_t flagBytePos = tcpOffset + ETH_TCP_OFF_FLAGS;
 
     /* Destination port (our port) — carried in bytes 2:3 of the TCP header */
-    portMCU = ((uint16_t)buf[tcpOffset + ETH_TCP_OFF_DST_PORT] << 8U) |
+    port_mcu = ((uint16_t)buf[tcpOffset + ETH_TCP_OFF_DST_PORT] << 8U) |
                (uint16_t)buf[tcpOffset + ETH_TCP_OFF_DST_PORT + 1U];
 
     /* Source port (remote host) — bytes 0:1 of the TCP header */
@@ -846,6 +887,9 @@ static void internal_process_http_get(rx_desc_gmac_t *desc, uint8_t *buf, uint32
 
     bool     questionMarkFound = false;
     uint16_t i;
+    
+    // Calculate absolute end of the payload before we modify payload_start
+    uint32_t absolute_payload_end = payload_start + rx_tcp_payload_len;
 
     for (i = 0U; i < rx_tcp_payload_len; i++)
     {
@@ -854,7 +898,8 @@ static void internal_process_http_get(rx_desc_gmac_t *desc, uint8_t *buf, uint32
             payload_start += ((uint32_t)i + 1U);
 
             uint16_t j = 0U;
-            while ((payload_start < rx_tcp_payload_len) && (j < sizeof(password)))
+            // Use absolute_payload_end instead of rx_tcp_payload_len
+            while ((payload_start < absolute_payload_end) && (j < sizeof(password) - 1))
             {
                 if (password[j] != buf[payload_start])
                 {
@@ -866,13 +911,20 @@ static void internal_process_http_get(rx_desc_gmac_t *desc, uint8_t *buf, uint32
                 j++;
             }
 
-            payload_start    += ((uint32_t)i + 1U);
+            if (j < sizeof(password) - 1)
+            {
+                rtt_console("Incomplete/missing password.");
+                internal_send_tcp_psh_ack_http_200_ok(desc);
+                return;
+            }
+
+            // payload_start    += ((uint32_t)i + 1U); Should be removed
             questionMarkFound  = true;
             break;
         }
     }
 
-    if (!questionMarkFound)
+    if (questionMarkFound == false)
     {
         rtt_console("No '?' found in GET payload.");
         internal_send_tcp_psh_ack_http_200_ok(desc);
@@ -952,11 +1004,11 @@ static void internal_send_tcp_ack(uint8_t flags)
     uint16_t ipTotalLen = ETH_IP_HEADER_LEN_MIN + tcpLen;
     uint32_t tcpOffset  = ETH_HEADER_LEN + ETH_IP_HEADER_LEN_MIN;
 
-    internal_build_ipv4_header(ipTotalLen, ETH_IP_PROTO_TCP, ipMCU, ip_remote_host);
+    internal_build_ipv4_header(ipTotalLen, ETH_IP_PROTO_TCP, ip_mcu, ip_remote_host);
 
     // --- TCP header ---
-    tx_buffer[tcpOffset + ETH_TCP_OFF_SRC_PORT + 0U] = (uint8_t)(portMCU >> 8U);
-    tx_buffer[tcpOffset + ETH_TCP_OFF_SRC_PORT + 1U] = (uint8_t)(portMCU & 0xFFU);
+    tx_buffer[tcpOffset + ETH_TCP_OFF_SRC_PORT + 0U] = (uint8_t)(port_mcu >> 8U);
+    tx_buffer[tcpOffset + ETH_TCP_OFF_SRC_PORT + 1U] = (uint8_t)(port_mcu & 0xFFU);
     tx_buffer[tcpOffset + ETH_TCP_OFF_DST_PORT + 0U] = (uint8_t)(port_remote_host >> 8U);
     tx_buffer[tcpOffset + ETH_TCP_OFF_DST_PORT + 1U] = (uint8_t)(port_remote_host & 0xFFU);
     tx_buffer[tcpOffset + ETH_TCP_OFF_SEQ + 0U]      = (uint8_t)(seq_mcu >> 24U);
@@ -1058,11 +1110,11 @@ static void internal_send_tcp_psh_ack_http_200_ok(rx_desc_gmac_t *desc)
     internal_build_eth_header(mac_remote_host, ETH_ETHERTYPE_IP);
 
     // --- IPv4 header ---
-    internal_build_ipv4_header(totalIpLength, ETH_IP_PROTO_TCP, ipMCU, ip_remote_host);
+    internal_build_ipv4_header(totalIpLength, ETH_IP_PROTO_TCP, ip_mcu, ip_remote_host);
 
     // --- TCP header ---
-    tx_buffer[tcpOffset + ETH_TCP_OFF_SRC_PORT + 0U] = (uint8_t)(portMCU >> 8U);
-    tx_buffer[tcpOffset + ETH_TCP_OFF_SRC_PORT + 1U] = (uint8_t)(portMCU & 0xFFU);
+    tx_buffer[tcpOffset + ETH_TCP_OFF_SRC_PORT + 0U] = (uint8_t)(port_mcu >> 8U);
+    tx_buffer[tcpOffset + ETH_TCP_OFF_SRC_PORT + 1U] = (uint8_t)(port_mcu & 0xFFU);
     tx_buffer[tcpOffset + ETH_TCP_OFF_DST_PORT + 0U] = (uint8_t)(port_remote_host >> 8U);
     tx_buffer[tcpOffset + ETH_TCP_OFF_DST_PORT + 1U] = (uint8_t)(port_remote_host & 0xFFU);
     tx_buffer[tcpOffset + ETH_TCP_OFF_SEQ + 0U]      = (uint8_t)(seq_mcu >> 24U);
@@ -1117,7 +1169,7 @@ static void internal_process_packet_arp(uint8_t *buf)
         /* ARP Request — check if the target IP matches ours */
         for (uint32_t i = 0U; i < 4U; i++)
         {
-            if (buf[38U + i] != ipMCU[i]) { return; }
+            if (buf[38U + i] != ip_mcu[i]) { return; }
         }
 
         rtt_console("\nIt's an ARP packet for us! Sending reply...");
@@ -1132,8 +1184,8 @@ static void internal_process_packet_arp(uint8_t *buf)
         tx_buffer[19U] = 4U;                             /* Protocol Address Length */
         tx_buffer[20U] = ETH_ARP_OPCODE_REPLY_HI;
         tx_buffer[21U] = ETH_ARP_OPCODE_REPLY_LO;       /* Opcode: Reply */
-        for (uint32_t i = 0U; i < 6U; i++) { tx_buffer[22U + i] = macMCU[i];          } /* Sender MAC (us) */
-        for (uint32_t i = 0U; i < 4U; i++) { tx_buffer[28U + i] = ipMCU[i];           } /* Sender IP (us) */
+        for (uint32_t i = 0U; i < 6U; i++) { tx_buffer[22U + i] = mac_mcu[i];          } /* Sender MAC (us) */
+        for (uint32_t i = 0U; i < 4U; i++) { tx_buffer[28U + i] = ip_mcu[i];           } /* Sender IP (us) */
         for (uint32_t i = 0U; i < 6U; i++) { tx_buffer[32U + i] = mac_remote_host[i]; } /* Target MAC (requester) */
         for (uint32_t i = 0U; i < 4U; i++) { tx_buffer[38U + i] = buf[28U + i];       } /* Target IP (requester) */
 
@@ -1157,7 +1209,7 @@ static void internal_process_packet_arp(uint8_t *buf)
 
         for (uint32_t i = 0U; i < 4U; i++)
         {
-            if (buf[28U + i] != ipGateway[i]) { return; }
+            if (buf[28U + i] != ip_gateway[i]) { return; }
         }
 
         /* Store the gateway MAC address */
@@ -1199,7 +1251,7 @@ static void internal_send_arp_request_for_gateway(void)
 {
     // --- Ethernet header ---
     for (uint32_t i = 0U; i < 6U; i++) { tx_buffer[i]      = 0xFFU;     } /* Destination: broadcast */
-    for (uint32_t i = 0U; i < 6U; i++) { tx_buffer[i + 6U] = macMCU[i]; }
+    for (uint32_t i = 0U; i < 6U; i++) { tx_buffer[i + 6U] = mac_mcu[i]; }
     tx_buffer[12U] = (uint8_t)(ETH_ETHERTYPE_ARP >> 8U);
     tx_buffer[13U] = (uint8_t)(ETH_ETHERTYPE_ARP & 0xFFU);
 
@@ -1210,10 +1262,10 @@ static void internal_send_arp_request_for_gateway(void)
     tx_buffer[19U] = 4U;
     tx_buffer[20U] = ETH_ARP_OPCODE_REQUEST_HI;
     tx_buffer[21U] = ETH_ARP_OPCODE_REQUEST_LO;     /* Opcode: Request */
-    for (uint32_t i = 0U; i < 6U; i++) { tx_buffer[22U + i] = macMCU[i];    } /* Sender MAC */
-    for (uint32_t i = 0U; i < 4U; i++) { tx_buffer[28U + i] = ipMCU[i];     } /* Sender IP */
+    for (uint32_t i = 0U; i < 6U; i++) { tx_buffer[22U + i] = mac_mcu[i];    } /* Sender MAC */
+    for (uint32_t i = 0U; i < 4U; i++) { tx_buffer[28U + i] = ip_mcu[i];     } /* Sender IP */
     for (uint32_t i = 0U; i < 6U; i++) { tx_buffer[32U + i] = 0x00U;        } /* Target MAC: unknown */
-    for (uint32_t i = 0U; i < 4U; i++) { tx_buffer[38U + i] = ipGateway[i]; } /* Target IP: gateway */
+    for (uint32_t i = 0U; i < 4U; i++) { tx_buffer[38U + i] = ip_gateway[i]; } /* Target IP: gateway */
 
     tx_descriptor.status = (uint32_t)ETH_ARP_FRAME_LEN | ETH_TXDESC_LAST_BUF_Msk;
 
@@ -1231,10 +1283,10 @@ static void internal_initiate_tcp_connection(void)
     client_state = CLIENT_STATE_SYN_SENT;
 
     for (uint32_t i = 0U; i < 6U; i++) { mac_remote_host[i] = mac_gateway[i];     }
-    for (uint32_t i = 0U; i < 4U; i++) { ip_remote_host[i]  = ipTargetServer[i];  }
+    for (uint32_t i = 0U; i < 4U; i++) { ip_remote_host[i]  = ip_target_server[i];  }
 
     port_remote_host = 80U;
-    portMCU          = localPort++;  /* Cycle through ephemeral ports */
+    port_mcu          = local_port++;  /* Cycle through ephemeral ports */
 
     seq_mcu         = millis;  /* Random-ish ISN based on uptime */
     seq_remote_host = 0U;
@@ -1245,7 +1297,7 @@ static void internal_initiate_tcp_connection(void)
 static void internal_send_http_get_request(void)
 {
     uint16_t payloadLen = 0U;
-    while (httpReq[payloadLen] != '\0') { payloadLen++; }
+    while (http_request[payloadLen] != '\0') { payloadLen++; }
 
     uint16_t totalIpLen     = ETH_IP_HEADER_LEN_MIN + ETH_TCP_HEADER_LEN_BASE + payloadLen;
     uint16_t totalPacketLen = ETH_HEADER_LEN + totalIpLen;
@@ -1255,11 +1307,11 @@ static void internal_send_http_get_request(void)
     internal_build_eth_header(mac_gateway, ETH_ETHERTYPE_IP);
 
     // --- IPv4 header ---
-    internal_build_ipv4_header(totalIpLen, ETH_IP_PROTO_TCP, ipMCU, ipTargetServer);
+    internal_build_ipv4_header(totalIpLen, ETH_IP_PROTO_TCP, ip_mcu, ip_target_server);
 
     // --- TCP header ---
-    tx_buffer[tcpOffset + ETH_TCP_OFF_SRC_PORT + 0U] = (uint8_t)(portMCU >> 8U);
-    tx_buffer[tcpOffset + ETH_TCP_OFF_SRC_PORT + 1U] = (uint8_t)(portMCU & 0xFFU);
+    tx_buffer[tcpOffset + ETH_TCP_OFF_SRC_PORT + 0U] = (uint8_t)(port_mcu >> 8U);
+    tx_buffer[tcpOffset + ETH_TCP_OFF_SRC_PORT + 1U] = (uint8_t)(port_mcu & 0xFFU);
     tx_buffer[tcpOffset + ETH_TCP_OFF_DST_PORT + 0U] = (uint8_t)(port_remote_host >> 8U);
     tx_buffer[tcpOffset + ETH_TCP_OFF_DST_PORT + 1U] = (uint8_t)(port_remote_host & 0xFFU);
     tx_buffer[tcpOffset + ETH_TCP_OFF_SEQ + 0U]      = (uint8_t)(seq_mcu >> 24U);
@@ -1281,7 +1333,7 @@ static void internal_send_http_get_request(void)
 
     for (uint16_t i = 0U; i < payloadLen; i++)
     {
-        tx_buffer[tcpOffset + ETH_TCP_HEADER_LEN_BASE + i] = (uint8_t)httpReq[i];
+        tx_buffer[tcpOffset + ETH_TCP_HEADER_LEN_BASE + i] = (uint8_t)http_request[i];
     }
 
     tx_descriptor.status = (uint32_t)totalPacketLen | ETH_TXDESC_LAST_BUF_Msk;
@@ -1322,7 +1374,7 @@ static void internal_process_packet_icmp(uint8_t *buf)
 
         // --- Ethernet header: swap MACs ---
         for (uint32_t i = 0U; i < 6U; i++) { tx_buffer[i]      = buf[6U + i]; } /* Dest = old source */
-        for (uint32_t i = 0U; i < 6U; i++) { tx_buffer[i + 6U] = macMCU[i];   }
+        for (uint32_t i = 0U; i < 6U; i++) { tx_buffer[i + 6U] = mac_mcu[i];   }
         tx_buffer[12U] = (uint8_t)(ETH_ETHERTYPE_IP >> 8U);
         tx_buffer[13U] = (uint8_t)(ETH_ETHERTYPE_IP & 0xFFU);
 
@@ -1331,7 +1383,7 @@ static void internal_process_packet_icmp(uint8_t *buf)
         {
             tx_buffer[ETH_HEADER_LEN + i] = buf[ETH_HEADER_LEN + i];
         }
-        for (uint32_t i = 0U; i < 4U; i++) { tx_buffer[26U + i] = ipMCU[i];          } /* Source IP = us */
+        for (uint32_t i = 0U; i < 4U; i++) { tx_buffer[26U + i] = ip_mcu[i];          } /* Source IP = us */
         for (uint32_t i = 0U; i < 4U; i++) { tx_buffer[30U + i] = buf[26U + i];       } /* Dest IP = original source */
 
         tx_buffer[24U] = 0x00U; tx_buffer[25U] = 0x00U; /* Clear IP checksum for recalculation */
