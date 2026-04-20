@@ -7,6 +7,7 @@
 #include "system_init.h"
 #include "tick.h"
 #include "ethernet.h"
+#include "gpio.h"
 
 //
 // INLINE FUNCTIONS
@@ -59,7 +60,7 @@ const void* exception_table[170] = {
 	(void*) dummy_handler,     			/* 26: IRQ10 - RTC CMP0/CMP1 */
 	(void*) dummy_handler,     			/* 27: IRQ11 - RTC CMP2 */
 	(void*) dummy_handler,     			/* 28: IRQ12 - EIC EXTINT 0 */
-	(void*) dummy_handler,     			/* 29: IRQ13 - EIC EXTINT 1 */
+	(void*) gpio_interrupt_button,    	/* 29: IRQ13 - EIC EXTINT 1 */
 	(void*) dummy_handler,     			/* 30: IRQ14 - EIC EXTINT 2 */
 	(void*) dummy_handler,     			/* 31: IRQ15 - EIC EXTINT 3 */
 	(void*) dummy_handler,     			/* 32: IRQ16 - EIC EXTINT 4 */

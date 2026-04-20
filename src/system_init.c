@@ -150,8 +150,9 @@ static void internal_disable_unused_clks(void)
     // ==============================================================================================
 	// 15.8.7 APBA Mask
 	// ==============================================================================================
-	MCLK_REGS->MCLK_APBAMASK = 0b00000000000000000001000011111111U;
+	MCLK_REGS->MCLK_APBAMASK = 0b00000000000000000001010011111111U;
 	// Bit 12 – SERCOM0 APBA Clock Enable
+	// Bit 10 – EIC EIC APBA Clock Enable
 	// Bit  7 – GCLK GCLK APBA Clock Enable
 	// Bit  6 – SUPC SUPC APBA Clock Enable
 	// Bit  5 – OSC32KCTRL OSC32KCTRL APBA Clock Enable
