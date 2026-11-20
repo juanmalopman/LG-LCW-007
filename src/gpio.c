@@ -16,7 +16,7 @@ static constexpr uint32_t status_enable_pin = PORT_PB16;
 static constexpr uint32_t user_button_pin = PORT_PB17;
 static constexpr uint32_t user_button_pin_number = 17;
 
-static constexpr EIC_INTFLAG_EXTINT1_Msk = (1UL << 1);
+static constexpr uint32_t EIC_INTFLAG_EXTINT1_Msk = (1UL << 1);
 
 //
 // FUNCTIONS
