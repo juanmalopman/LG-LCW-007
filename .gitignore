@@ -1,5 +1,8 @@
-#Ignore the header file with passwords and sensitive info.
+# Ignore the header file with passwords and sensitive info.
+# Everything in secrets/ is ignored except the example template.
 secrets.h
+/secrets/*
+!/secrets/secrets_example.h
 
 # By file extension.
 *.d

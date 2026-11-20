@@ -89,6 +89,7 @@ foreach ($file in $SourceFiles) {
         "-mfloat-abi=hard",
         "-mfpu=fpv4-sp-d16",
         "-I./include",
+        "-I./secrets",
         "-I./registers/dfp",
         "-I./registers/cmsis",
         "-ffunction-sections",
