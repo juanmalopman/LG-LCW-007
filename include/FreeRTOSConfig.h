@@ -65,6 +65,7 @@ extern uint32_t SystemCoreClock; /* CPU clock in Hz, measured by Realtek's start
 #define INCLUDE_vTaskDelay                           1
 #define INCLUDE_pcTaskGetTaskName                    1
 #define INCLUDE_xTimerPendFunctionCall               1
+#define INCLUDE_uxTaskGetStackHighWaterMark          1       /* The only one that isn't in Realtek's SDK. main.c logs what it returns. */
 
 // Interrupt priorities. The chip uses the upper 4 bits: 0 is the most urgent, 15 the least.
 #define configPRIO_BITS                              4

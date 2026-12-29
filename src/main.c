@@ -6,15 +6,17 @@
 #include "framework.h"
 #include "FreeRTOS.h"
 #include "task.h"
+#include "ethernet.h"
 #include "rtt.h"
 #include "tick.h"
+#include "wifi.h"
 #include "main.h"
 
 //
 // CONFIGURATION CONSTANTS
 //
 
-constexpr uint16_t main_task_stack = 512U; /* In words of 4 bytes, so 2 KB. */
+constexpr uint16_t main_task_stack = 1280U; /* In words of 4 bytes, so 5 KB. Realtek also starts the Wi-Fi with this size (wlan_network.c). */
 constexpr uint32_t main_task_priority = 1U; /* From 0, the idle task, to 10, the most urgent. */
 
 //
@@ -23,6 +25,7 @@ constexpr uint32_t main_task_priority = 1U; /* From 0, the idle task, to 10, the
 
 static void internal_main_task(void* parameters);
 static void internal_loop(void);
+static void internal_housekeeping(void);
 
 //
 // FUNCTIONS
@@ -43,9 +46,16 @@ int main(void)
 	while(true) { /* Wait */ }
 }
 
+// All of my code runs in this task. The Wi-Fi library has its own tasks.
 static void internal_main_task(void* parameters)
 {
 	(void)parameters; /* FreeRTOS passes one to every task. */
+
+	if (!wifi_setup())
+	{
+		rtt_console("\nNothing else to do without Wi-Fi. Switch the module off and on, and load the firmware again.");
+		while(true) { tick_delay(1000); }
+	}
 
 	while(true) { internal_loop(); }
 }
@@ -53,12 +63,24 @@ static void internal_main_task(void* parameters)
 // Infinite loop.
 static void internal_loop(void)
 {
-	static uint32_t counter = 0;
-	const uint32_t count_interval = 1000;
+	wifi_check_link();
+	ethernet_check_link();
+	ethernet_process_frame(); /* Waits a moment for one, which also leaves time for the other tasks. */
+	internal_housekeeping();
+}
 
-	rtt_console("\nCounter: ");
-	rtt_console_number(counter);
-	counter++;
+// Prints how little memory was left at the worst moment so far. As long as it does, the firmware is alive.
+static void internal_housekeeping(void)
+{
+	static tick_timer_t print_timer = 0;
+	const uint32_t print_interval = 10000;
 
-	tick_delay(count_interval);
+	if (tick_timer_running(&print_timer)) { return; }
+	tick_timer_start(&print_timer, print_interval);
+
+	rtt_console("\nLowest free memory: heap ");
+	rtt_console_number(xPortGetMinimumEverFreeHeapSize());
+	rtt_console(" bytes, stack of the main task ");
+	rtt_console_number(uxTaskGetStackHighWaterMark(nullptr) * sizeof(StackType_t));
+	rtt_console(" bytes.");
 }

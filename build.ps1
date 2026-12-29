@@ -56,8 +56,8 @@ $VendorIncludes = @(
 ) | ForEach-Object { "$VendorDir/$_" }
 
 # Left over from the lights project, they can't compile for this chip.
-# TODO: ethernet.c comes back with the Wi-Fi. The other three will be deleted.
-$SkippedSources = @("ethernet.c", "gpio.c", "i2c.c", "system_init.c")
+# TODO: Delete them.
+$SkippedSources = @("gpio.c", "i2c.c", "system_init.c")
 
 # --- Helper Functions ---
 function Check-Success($Step = "Build") {
@@ -254,10 +254,12 @@ $ObjectFiles += $BootLoaderObject
 # ==========================================
 Write-Host "$esc[94m[LINKING]$esc[0m"
 
-# Functions that Realtek's libraries expect to be replaced by the ones in gcc_wrap.c or in the chip's ROM
+# Functions that Realtek's libraries expect to be replaced by the ones in gcc_wrap.c or in the chip's ROM.
+# The last line are the ones that write the flash and the eFuses, replaced by the ones in wifi_stubs.c, which only log
 $WrapArgs = @(
     "malloc", "free", "realloc", "_malloc_r", "_free_r", "_realloc_r", "localtime", "mktime",
-    "rom_psk_CalcGTK", "rom_psk_CalcPTK", "aes_80211_encrypt", "aes_80211_decrypt"
+    "rom_psk_CalcGTK", "rom_psk_CalcPTK", "aes_80211_encrypt", "aes_80211_decrypt",
+    "flash_erase_sector", "flash_stream_write", "HALEFUSEOneByteWriteRAM"
 ) | ForEach-Object { "-Wl,-wrap,$_" }
 
 $LinkArgs = @(
