@@ -6,9 +6,11 @@
 #include "framework.h"
 #include "FreeRTOS.h"
 #include "task.h"
+#include "bridge.h"
 #include "ethernet.h"
 #include "rtt.h"
 #include "tick.h"
+#include "uart.h"
 #include "wifi.h"
 #include "main.h"
 
@@ -53,9 +55,11 @@ static void internal_main_task(void* parameters)
 
 	if (!wifi_setup())
 	{
-		rtt_console("\nNothing else to do without Wi-Fi. Switch the module off and on, and load the firmware again.");
+		rtt_console("\nNothing else to do without Wi-Fi. Switch the module off and on.");
 		while(true) { tick_delay(1000); }
 	}
+
+	uart_setup();
 
 	while(true) { internal_loop(); }
 }
@@ -66,6 +70,9 @@ static void internal_loop(void)
 	wifi_check_link();
 	ethernet_check_link();
 	ethernet_process_frame(); /* Waits a moment for one, which also leaves time for the other tasks. */
+	ethernet_check_client();
+	bridge_process();
+	uart_check_errors();
 	internal_housekeeping();
 }
 
