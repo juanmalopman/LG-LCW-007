@@ -1,64 +1,51 @@
-# I2C-Lights-Controller Modernization Roadmap
+# LG LCW-007 Wi-Fi Bridge Roadmap
 
-## ❓ Why the refactor?
-The original code was a highly performant, bare-metal, functioning firmware. However, relying entirely on raw memory addresses (magic numbers) without vendor headers made programming error-prone, and relying on Google Drive for backups instead of standard version control hindered maintainability.
+## ❓ Why this firmware?
+Inside the air conditioner, LG's module talks to the A/C over a serial link. This firmware turns the module into a plain bridge, so a program anywhere in the network can use that link by itself.
 
-This modernization prioritizes codebase health, stability, and scalability. It integrates Microchip's DFP headers for structured peripheral access, officially migrates the project to Git, and introduces a hardware abstraction layer to seamlessly support both legacy and modern board revisions.
-
-**New Capabilities:**
-*   **Version Control:** Track changes, experiment safely, and maintain history via Git.
-*   **Granular Configuration:** Compile for hardware v2 or v3 simply by toggling a `#define`.
-*   **Maintainable Hardware Access:** Zero magic numbers; fully mapped vendor structures.
-*   **Fault-Tolerant I2C:** Auto-recovering I2C bus designed to survive electrical noise.
-*   **Networked Timekeeping:** Alarm and scheduling capabilities via GMAC/Internet time sync, circumventing the lack of a precision RTC crystal.
-*   **Strict Encapsulation:** Modular, C23-compliant architecture with minimized global state.
+It began as a copy of a lights controller for the SAM E53. The coding standards, the build script, the TCP/IP code, the log and the timers come from there.
 
 ## ⛔ Scope & Non-Goals
-*   **Platform:** Strictly targeted at **SAME53 MCUs**. No effort will be made to port this firmware to other MCU architectures or HALs.
-*   **OTA Updates:** No Over-The-Air (OTA) or internal bootloader update mechanisms are planned for this phase.
-*   **RTOS:** The firmware will remain strictly bare-metal/interrupt-driven. No FreeRTOS or threading overhead will be introduced.
+*   **Platform:** Only the LG LCW-007 (Realtek RTL8711AM). No effort will be made to port this firmware to other modules.
+*   **A/C Messages:** The firmware passes them on and nothing else. Understanding them is up to the program at the other end.
+*   **Network:** One WPA2 network and one fixed IP address, both written in the code. No DHCP and no setup page.
+*   **OTA Updates:** No Over-The-Air (OTA) updates are planned. New versions are installed with a J-Link.
+*   **Realtek's Code:** The Wi-Fi library and FreeRTOS are only there for the radio. No lwIP.
 
-## 🚧 Phase 1: Foundation & Abstraction (Current Focus)
-*Goal: Establish a standard, version-controlled embedded environment.*
-- [x] **Version Control Migration:**
-    - Initialize Git repository and decouple project backups from Google Drive.
-    - Implement appropriate `.gitignore` for build artifacts (`.bin`, `.elf`, `.map`).
-- [x] **Vendor Header Integration:**
-    - Import Microchip ATSAME53 Device Family Pack (DFP) headers.
-    - Setup include paths to replace hardcoded offsets with standard C structures.
-- [ ] **Address Refactoring:**
-    - Methodically replace raw pointer casts (e.g., `(*(volatile uint8_t*) 0x40001030U)`) with DFP structure accesses (e.g., `OSCCTRL->Dpll[0]...`).
-- [ ] **Codebase Modernization & Encapsulation:**
-    - Purge monolithic "catch-all" header includes; restrict modules to strictly required headers.
-    - Enforce module-prefixing for all public function names (e.g., `gmac_setup()`, `i2c_write()`).
-    - Declare local module functions and variables as `static` to eliminate global namespace pollution.
-    - Migrate toolchain arguments to compile under the **C23 standard** (verifying `arm-none-eabi-gcc` support).
-    - Transition macro constants to `constexpr` where applicable for better type safety.
-- [ ] **Hardware Revision Flags:**
-    - Implement a centralized `hw_config.h` to define `HW_REV_2` or `HW_REV_3`.
-    - Conditionally compile the quadrature encoder logic (v2) vs. user button logic (v3).
+## ✅ Phase 1: A Bridge in RAM
+*Goal: Run on the module without touching its flash.*
+- [x] **New Chip:**
+    - Build with Realtek's SDK, load into RAM through the J-Link and log over RTT.
+- [x] **Wi-Fi:**
+    - Join a WPA2 network, and answer ARP, ping and TCP over it.
+- [x] **Bridge:**
+    - Pass the bytes between the TCP client and the A/C, both ways. The A/C has answered a test message.
 
-## ⚙️ Phase 2: Core Logic & Peripheral Robustness
-*Goal: Bulletproof the hardware interfaces and prevent silent failures.*
-- [ ] **I2C Fault Tolerance:**
-    - Implement an I2C state machine with strict timeouts.
-    - Develop a bus-recovery routine (e.g., clock-toggling the SCL line to free stuck slave devices).
-    - Ensure the MCU *never* hangs in a `while()` loop if I2C communication is interrupted by electrical noise.
-- [ ] **Input Management (v3 Hardware):**
-    - Implement robust software debouncing for the new User Button.
-    - Map button interrupts/events to the lighting control logic.
-- [ ] **PHY Indication Control (v3 Hardware):**
-    - Implement GPIO logic to programmatically disable/enable the Ethernet PHY indication LED.
+## 🚧 Phase 2: Into the Flash (Current Focus)
+*Goal: The module starts the bridge by itself at power-up.*
+- [x] **Installation:**
+    - `-CheckFlash` and `-Install` in `build.ps1`. Tested on a PC, with an emulated module and supply failures in the middle of writing.
+- [ ] **Measurement on the Module:**
+    - Check the write protection of the flash and eFuse byte 211 with `-CheckFlash`.
+- [ ] **First Installation on the Module:**
+    - After switching it off and on, the A/C answers the test message and the J-Link still reads the log.
 
-## 🚀 Phase 3: Timekeeping & Scheduling
-*Goal: Introduce reliable alarm capabilities without relying on a dedicated RTC crystal.*
-- [ ] **GMAC/Network Initialization:**
-    - Ensure the Ethernet peripheral is reliably initializing and obtaining a network connection.
-- [ ] **Network Time Protocol (NTP):**
-    - Implement a lightweight UDP/NTP client to fetch standard time from remote servers.
-    - *Fallback strategy:* HTTP header time-grabbing if standard NTP ports are blocked.
-- [ ] **Software RTC:**
-    - Utilize the PHY's clock or the MCU's internal SysTick, synchronized periodically against the NTP time.
-    - Create a standard UNIX timestamp interface (e.g., `get_current_time()`).
-- [ ] **Alarm Logic:**
-    - Build a scheduling engine to trigger specific I2C lighting states based on the synced time-of-day.
+## 🛡️ Phase 3: Robustness
+*Goal: Leave it alone for months. All of this has only been tested on a PC so far.*
+- [ ] **Lost Network:**
+    - Switch the router's Wi-Fi off and on: the module joins again.
+    - Power up the module while the router is off: it joins once the router is back.
+- [ ] **Release Build:**
+    - Install it and repeat the test message.
+- [ ] **Whole Night:**
+    - Keep one client connected for hours, with a message every minute.
+- [ ] **Failures:**
+    - Decide what the module does if the radio doesn't start or if the firmware crashes. Now it stops until it's switched off and on.
+
+## 🏁 Phase 4: Final Installation
+- [x] **Clean-Up:**
+    - Remove what was left of the lights controller.
+- [ ] **Final Version:**
+    - Choose between Debug and Release, install it and test it without the J-Link.
+- [ ] **Safety:**
+    - Check whether the A/C's low-voltage side is isolated from the mains before a J-Link is connected there again.
