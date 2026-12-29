@@ -4,7 +4,7 @@ INCLUDE export-rom_v02.txt
 /* The chip always starts in its ROM */
 ENTRY(Reset_Handler)
 
-/* Memory regions. Everything runs from RAM, the flash isn't used */
+/* Memory regions. Everything runs from RAM: the flash only keeps the firmware, and the boot loader copies it from there to the RAM at every start */
 MEMORY
 {
     BOOT_RAM (rwx) : ORIGIN = 0x10000BC8, LENGTH = 0x5438  /* 21 KB for Realtek's boot loader. FreeRTOS reuses most of it as heap once the firmware runs (heap_5.c) */
@@ -49,8 +49,9 @@ SECTIONS
 
     .data : ALIGN (4)
     {
-        *(.data*)                               /* Initialized data section. The J-Link loads it straight to its place, so nothing needs copying at startup */
+        *(.data*)                               /* Initialized data section. The boot loader or the J-Link load it straight to its place, so nothing needs copying at startup */
         *(.wlan.data*)
+        . = ALIGN(4);                           /* The boot loader copies the firmware out of the flash in words of 4 bytes, and with any other size it wouldn't stop at the end */
     } > RAM
 
     .bss (NOLOAD) : ALIGN (4)
@@ -68,7 +69,8 @@ SECTIONS
 
     end = .; /* First free address after the firmware */
 
-    /* Section specifically for the Segger RTT Real Time Transfer control block. RTT Viewer needs its address: 0x1006F000 */
+    /* Section specifically for the Segger RTT Real Time Transfer control block. RTT Viewer needs its address: 0x1006F000.
+       flash_writer.c, which doesn't use RTT, has its report for build.ps1 here instead */
     .rtt_cb (NOLOAD) :
     {
         KEEP(*(.rtt_control_block)) /* Keep this section even if seemingly unused */

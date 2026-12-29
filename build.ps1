@@ -3,7 +3,9 @@ param (
     [switch]$Release,[switch]$Clean,
     [switch]$CleanOnly,
     [switch]$Rebuild,[switch]$HeadersOnly,
-    [switch]$Program
+    [switch]$Program,
+    [switch]$CheckFlash,
+    [switch]$Install
 )
 
 # --- Define the escape character for colors ---
@@ -27,12 +29,20 @@ $FirmwareElf = "$BinDir\my_firmware.elf"
 $FirmwareBin = "$BinDir\my_firmware.bin"
 $FirmwareMap = "$BinDir\my_firmware.map"
 
+# The firmware as it goes into the flash, the program that writes it there and what that program finds
+$FlashImage  = "$BinDir\my_firmware_flash.bin"
+$WriterElf   = "$BinDir\flash_writer.elf"
+$WriterBin   = "$BinDir\flash_writer.bin"
+$WriterMap   = "$BinDir\flash_writer.map"
+$FlashReport = "$BinDir\flash_report.bin"
+
 # --- Realtek SDK Setup ---
 # Unmodified files of Realtek's SDK, in the same folders as there
 $VendorDir  = "vendor/realtek"
 $VendorLibs = "$VendorDir/component/soc/realtek/8195a/misc/bsp/lib/common/GCC"
 $RomSymbols = "$VendorDir/project/realtek_ameba1_va0_example/GCC-RELEASE"
-$BootLoader = "$VendorDir/component/soc/realtek/8195a/misc/bsp/image/ram_1.r.bin"
+$BootLoader = "$VendorDir/component/soc/realtek/8195a/misc/bsp/image/ram_1.r.bin"      # For starting from RAM
+$FlashBootLoader = "$VendorDir/component/soc/realtek/8195a/misc/bsp/image/ram_1.p.bin" # The same one for the flash, with 32 more bytes in front
 
 $VendorIncludes = @(
     "project/realtek_ameba1_va0_example/inc",
@@ -55,9 +65,6 @@ $VendorIncludes = @(
     "component/common/drivers/wlan/realtek/src/osdep"
 ) | ForEach-Object { "$VendorDir/$_" }
 
-# Left over from the lights project, they can't compile for this chip.
-# TODO: Delete them.
-$SkippedSources = @("gpio.c", "i2c.c", "system_init.c")
 
 # --- Helper Functions ---
 function Check-Success($Step = "Build") {
@@ -85,6 +92,21 @@ function Test-UpToDate($ObjectFile) {
     return $true
 }
 
+# Wraps a file in an object file, so the linker can place it like everything else.
+# In C it's an array with the name of $Symbol, and "${Symbol}_end" is the first address after it
+function Convert-ToObject($File, $ObjectFile, $Section, $Symbol) {
+    $LongName = "_binary_" + ($File -replace '[^A-Za-z0-9]', '_') # What objcopy calls it
+    $ObjcopyArgs = @(
+        "-I", "binary", "-O", "elf32-littlearm", "-B", "arm",
+        "--rename-section", ".data=$Section,contents,alloc,load,readonly,data",
+        "--redefine-sym", "${LongName}_start=$Symbol",
+        "--redefine-sym", "${LongName}_end=${Symbol}_end",
+        $File, $ObjectFile
+    )
+    arm-none-eabi-objcopy @ObjcopyArgs
+    Check-Success
+}
+
 # Runs J-Link Commander with a list of commands and returns what it prints (Assumes JLink.exe is in your system PATH)
 function Invoke-JLink($Commands) {
     $JLinkScript = "$BinDir\flash.jlink"
@@ -102,6 +124,64 @@ function Invoke-JLink($Commands) {
     # We use '&' to tell PowerShell to invoke the command,
     # and we pipe the output to strip out the backspace (\x08) characters
     & JLink.exe @JLinkArgs 2>&1 | ForEach-Object { $_.ToString() -replace "[\x08]", "" }
+}
+
+# J-Link commands prefer absolute paths with forward slashes
+function Get-JLinkPath($File) { (Join-Path $PWD $File) -replace '\\', '/' }
+
+# The module doesn't feed the J-Link's pin 1 (VTref), so the J-Link has to work with a fixed 3.3 V
+function Check-JLinkVoltage {
+    $Status = (Invoke-JLink @("ShowHWStatus", "q")) -join "`n"
+    if ($Status -notmatch "VTref=(\d+)\.\d+V[^\r\n]*") {
+        Write-Host "$esc[91mERROR:$esc[0m No answer from the J-Link. Check its USB cable and close other programs that use it."
+        exit 1
+    }
+    if ([int]$Matches[1] -lt 3) {
+        Write-Host "$esc[91mERROR:$esc[0m $($Matches[0]). Run 'VTREF 3300' in JLink.exe, then unplug the J-Link and plug it back in."
+        exit 1
+    }
+    Write-Host "  $($Matches[0])"
+}
+
+# J-Link commands that stop whatever the chip is running and reset it
+$ResetCommands = @(
+    "connect",
+    "h",
+    "w4 0x40002800, 0x00000000",    # Watchdog off (rtl8195a_wdt.h). LG's firmware uses it, and it would restart the chip while the CPU is stopped
+    "r",
+    "r",                            # Twice: if the J-Link couldn't halt the CPU before, the first reset only reaches the CPU and not the rest of the chip
+    "w4 0x40002800, 0x00000000",
+    "h"                             # Shows where the CPU waits now. PC = 00000100 is its first instruction
+)
+
+# J-Link commands that load a program into the module's RAM, check it and start it. $LastCommands run right before the start
+function Get-LoadCommands($Binary, $LastCommands = @()) {
+    $BinAbsPath  = Get-JLinkPath $Binary
+    $BootAbsPath = Get-JLinkPath $BootLoader
+
+    $ResetCommands + @(
+        "w1 0x40000216, 0x00",          # REG_SOC_HCI_COM_FUNC_EN (rtl8195a_peri_on.h), bit 16 = 0: Wi-Fi hardware off, so it can't write to the RAM
+
+        # Same registers and values as in Realtek's rtl_gdb_ramdebug_jlink.txt, except for the SDRAM ones
+        "w4 0x40000014, 0x00000021",    # REG_SYS_CLK_CTRL1 (rtl8195a_sys_on.h). The rest are in rtl8195a_peri_on.h
+        "w4 0x40000304, 0x1FC00002",    # REG_PESOC_SOC_CTRL
+        "w4 0x40000250, 0x00000400",    # REG_PESOC_CLK_SEL
+        "w4 0x40000340, 0x00000000",    # REG_GPIO_PULL_CTRL4
+        "w4 0x40000230, 0x0000DCC4",    # REG_PESOC_CLK_CTRL
+        "w4 0x40000210, 0x00011117",    # REG_SOC_FUNC_EN
+        "w4 0x40000210, 0x00011157",
+        "w4 0x400002C0, 0x00110011",    # REG_CPU_PERIPHERAL_CTRL
+        "w4 0x40000320, 0xFFFFFFFF",    # REG_GPIO_SHTDN_CTRL
+
+        # Not the .elf: the J-Link skips the filler bytes between its sections, and verifybin would stop at the first one
+        "loadfile $BootAbsPath 0x10000BC8 noreset",
+        "loadfile $BinAbsPath 0x10006000 noreset",
+        "verifybin $BootAbsPath, 0x10000BC8",
+        "verifybin $BinAbsPath, 0x10006000"
+    ) + $LastCommands + @(
+        "w4 0x40000210, 0x08011157",    # REG_SOC_FUNC_EN, bit 27 = 1: start from RAM
+        "g"
+    )
 }
 
 # ==========================================
@@ -135,8 +215,9 @@ if (-not (Test-Path $VendorDir)) { Write-Host "$esc[91mERROR:$esc[0m $VendorDir 
 # 3. COMPILING
 # ==========================================
 Write-Host "$esc[94m[COMPILING]$esc[0m Configuration: $ConfigName"
-$SourceFiles = Get-ChildItem -Path src -Include *.c, *.s, *.S -Recurse | Where-Object { $SkippedSources -notcontains $_.Name }
+$SourceFiles = Get-ChildItem -Path src -Include *.c, *.s, *.S -Recurse
 $ObjectFiles = @()
+$VendorObjectFiles = @()
 
 # Both my files and Realtek's need these. The Wi-Fi library was compiled with -fno-short-enums, so everything has to be
 $TargetArgs = @(
@@ -154,7 +235,7 @@ $TargetArgs = @(
 
 foreach ($file in $SourceFiles) {
     $OutputFile = "$ObjDir\$($file.BaseName).o"
-    $ObjectFiles += $OutputFile
+    if ($file.Name -ne "flash_writer.c") { $ObjectFiles += $OutputFile } # That one is a program of its own, see part 7
 
     # --- Incremental Build Logic ---
     # Since we preserve the folder, only compile if something is newer than the object
@@ -227,7 +308,7 @@ $VendorArgs += "-I./include" # For FreeRTOSConfig.h
 $VendorUpToDate = $true
 foreach ($file in Get-ChildItem -Path $VendorDir -Filter *.c -Recurse) {
     $OutputFile = "$VendorObjDir\$($file.BaseName).o"
-    $ObjectFiles += $OutputFile
+    $VendorObjectFiles += $OutputFile
 
     if (-not $Rebuild -and (Test-UpToDate $OutputFile)) { continue }
 
@@ -238,35 +319,30 @@ foreach ($file in Get-ChildItem -Path $VendorDir -Filter *.c -Recurse) {
 }
 if ($VendorUpToDate) { Write-Host "  $esc[90mSkipping Realtek's files (up to date)$esc[0m" }
 
-# The boot loader comes as a plain binary. Wrapped in an object file, the linker can place it like everything else
+# The boot loader comes as a plain binary
 $BootLoaderObject = "$VendorObjDir\boot_loader.o"
-$ObjcopyArgs = @(
-    "-I", "binary", "-O", "elf32-littlearm", "-B", "arm",
-    "--rename-section", ".data=.loader.data,contents,alloc,load,readonly,data",
-    $BootLoader, $BootLoaderObject
-)
-arm-none-eabi-objcopy @ObjcopyArgs
-Check-Success
-$ObjectFiles += $BootLoaderObject
+Convert-ToObject $BootLoader $BootLoaderObject ".loader.data" "ram_boot_loader"
+$VendorObjectFiles += $BootLoaderObject
 
 # ==========================================
 # 4. LINKING
 # ==========================================
 Write-Host "$esc[94m[LINKING]$esc[0m"
 
-# Functions that Realtek's libraries expect to be replaced by the ones in gcc_wrap.c or in the chip's ROM.
-# The last line are the ones that write the flash and the eFuses, replaced by the ones in wifi_stubs.c, which only log
+# Functions that Realtek's libraries expect to be replaced by the ones in gcc_wrap.c or in the chip's ROM
 $WrapArgs = @(
     "malloc", "free", "realloc", "_malloc_r", "_free_r", "_realloc_r", "localtime", "mktime",
-    "rom_psk_CalcGTK", "rom_psk_CalcPTK", "aes_80211_encrypt", "aes_80211_decrypt",
-    "flash_erase_sector", "flash_stream_write", "HALEFUSEOneByteWriteRAM"
+    "rom_psk_CalcGTK", "rom_psk_CalcPTK", "aes_80211_encrypt", "aes_80211_decrypt"
 ) | ForEach-Object { "-Wl,-wrap,$_" }
+
+# The functions that write the flash and the eFuses. In the firmware, the ones in wifi_stubs.c replace them, which only log
+$BlockEFuseArgs = @("-Wl,-wrap,HALEFUSEOneByteWriteRAM")
+$BlockFlashArgs = @("-Wl,-wrap,flash_erase_sector", "-Wl,-wrap,flash_stream_write")
 
 $LinkArgs = @(
     "-mcpu=cortex-m3",
     "-mthumb",
     "--specs=nano.specs",
-    "-Wl,-Map=$FirmwareMap,--cref",
     "-Wl,--gc-sections",
     "-Wl,--print-memory-usage",
     "-Wl,--no-warn-rwx-segments",     # Code and data share the RAM on purpose
@@ -280,14 +356,11 @@ $LinkArgs = @(
     "-u", "RAM_IMG2_VALID_PATTEN",
     "-u", "main",
     "-L$RomSymbols",
-    "-T", $LinkerScript,
-    $ObjectFiles,
-    "-L$VendorLibs",
-    "-l_platform", "-l_wlan", "-l_rtlstd", "-lm", "-lc", "-lgcc",
-    "-o", $FirmwareElf
+    "-T", $LinkerScript
 )
+$LibraryArgs = @("-L$VendorLibs", "-l_platform", "-l_wlan", "-l_rtlstd", "-lm", "-lc", "-lgcc") # The linker wants them after the objects
 
-arm-none-eabi-gcc @LinkArgs
+arm-none-eabi-gcc @LinkArgs @BlockEFuseArgs @BlockFlashArgs "-Wl,-Map=$FirmwareMap,--cref" @ObjectFiles @VendorObjectFiles @LibraryArgs -o $FirmwareElf
 Check-Success
 
 # ==========================================
@@ -306,62 +379,125 @@ Write-Host "$esc[32mBuild successful! Output: $BinDir$esc[0m"
 # ==========================================
 if ($Program) {
     Write-Host "$esc[94m[PROGRAMMING]$esc[0m Loading into the module's RAM via J-Link..."
+    Check-JLinkVoltage
 
-    # 1. The module doesn't feed the J-Link's pin 1 (VTref), so the J-Link has to work with a fixed 3.3 V
-    $Status = (Invoke-JLink @("ShowHWStatus", "q")) -join "`n"
-    if ($Status -notmatch "VTref=(\d+)\.\d+V[^\r\n]*") {
-        Write-Host "$esc[91mERROR:$esc[0m No answer from the J-Link. Check its USB cable and close other programs that use it."
-        exit 1
-    }
-    if ([int]$Matches[1] -lt 3) {
-        Write-Host "$esc[91mERROR:$esc[0m $($Matches[0]). Run 'VTREF 3300' in JLink.exe, then unplug the J-Link and plug it back in."
-        exit 1
-    }
-    Write-Host "  $($Matches[0])"
-
-    # 2. Dynamically generate the J-Link Commander script
-    # J-Link commands prefer absolute paths with forward slashes
-    $BinAbsPath  = (Get-Item $FirmwareBin).FullName -replace '\\', '/'
-    $BootAbsPath = (Get-Item $BootLoader).FullName -replace '\\', '/'
-
-    $LoadCommands = @(
-        "connect",
-        "h",
-        "w4 0x40002800, 0x00000000",    # Watchdog off (rtl8195a_wdt.h), or LG's firmware would have it restart the chip
-        "r",
-        "r",                            # Twice: if the J-Link couldn't halt the CPU before, the first reset only reaches the CPU and not the rest of the chip
-        "w4 0x40002800, 0x00000000",
-        "h",                            # Shows where the CPU waits now. PC = 00000100 is its first instruction
-        "w1 0x40000216, 0x00",          # REG_SOC_HCI_COM_FUNC_EN (rtl8195a_peri_on.h), bit 16 = 0: Wi-Fi hardware off, so it can't write to the RAM
-
-        # Same registers and values as in Realtek's rtl_gdb_ramdebug_jlink.txt, except for the SDRAM ones
-        "w4 0x40000014, 0x00000021",    # REG_SYS_CLK_CTRL1 (rtl8195a_sys_on.h). The rest are in rtl8195a_peri_on.h
-        "w4 0x40000304, 0x1FC00002",    # REG_PESOC_SOC_CTRL
-        "w4 0x40000250, 0x00000400",    # REG_PESOC_CLK_SEL
-        "w4 0x40000340, 0x00000000",    # REG_GPIO_PULL_CTRL4
-        "w4 0x40000230, 0x0000DCC4",    # REG_PESOC_CLK_CTRL
-        "w4 0x40000210, 0x00011117",    # REG_SOC_FUNC_EN
-        "w4 0x40000210, 0x00011157",
-        "w4 0x400002C0, 0x00110011",    # REG_CPU_PERIPHERAL_CTRL
-        "w4 0x40000320, 0xFFFFFFFF",    # REG_GPIO_SHTDN_CTRL
-
-        # Not the .elf: the J-Link skips the filler bytes between its sections, and verifybin would stop at the first one
-        "loadfile $BootAbsPath 0x10000BC8 noreset",
-        "loadfile $BinAbsPath 0x10006000 noreset",
-        "verifybin $BootAbsPath, 0x10000BC8",
-        "verifybin $BinAbsPath, 0x10006000",
-
-        "w4 0x40000210, 0x08011157",    # REG_SOC_FUNC_EN, bit 27 = 1: start from RAM
-        "g",
-        "q"                             # Quits so the script doesn't hang
-    )
-
-    # 3. Execute J-Link
     Write-Host "  Executing J-Link Commander..."
-    Invoke-JLink $LoadCommands
+    Invoke-JLink ((Get-LoadCommands $FirmwareBin) + "q") # Quits so the script doesn't hang
 
     # JLink.exe sets $LASTEXITCODE to 0 on success, so our helper function works perfectly
     Check-Success "Programming"
 
-    Write-Host "$esc[32mProgramming successful!$esc[0m The firmware runs until the module loses its supply, then LG's comes back."
+    Write-Host "$esc[32mProgramming successful!$esc[0m The firmware runs until the module loses its supply, then the one in the flash comes back."
+}
+
+# ==========================================
+# 7. FLASH
+# ==========================================
+if ($CheckFlash -or $Install) {
+    # 1. The firmware as the boot loader wants to find it at 0xB000: size, address in the RAM, these 8 letters and my_firmware.bin.
+    # Behind it, the boot loader looks for one more part. 16 bytes like in an erased flash tell it that there's none
+    $Firmware = [IO.File]::ReadAllBytes((Join-Path $PWD $FirmwareBin))
+    $Image = [BitConverter]::GetBytes([uint32]$Firmware.Length) + [BitConverter]::GetBytes([uint32]0x10006000) +
+        [Text.Encoding]::ASCII.GetBytes("81958711") + $Firmware + (,[byte]0xFF * 16)
+    [IO.File]::WriteAllBytes((Join-Path $PWD $FlashImage), [byte[]]$Image)
+
+    # 2. src/flash_writer.c, a small program that runs in the module's RAM. The J-Link doesn't know this chip's flash, so it can't write it by itself
+    Write-Host "$esc[94m[LINKING]$esc[0m The program for the flash, with the firmware and the boot loader inside"
+    Convert-ToObject $FlashBootLoader "$ObjDir\flash_boot_loader.o" ".rodata.boot_loader" "boot_loader"
+    Convert-ToObject $FlashImage "$ObjDir\flash_firmware.o" ".rodata.firmware" "firmware"
+    $WriterObjectFiles = @("$ObjDir\flash_writer.o", "$ObjDir\flash_boot_loader.o", "$ObjDir\flash_firmware.o") + $VendorObjectFiles
+
+    # It has nothing to replace the function that writes the eFuses with, so it wouldn't link if anything in it called that one
+    arm-none-eabi-gcc @LinkArgs @BlockEFuseArgs "-Wl,-Map=$WriterMap,--cref" @WriterObjectFiles @LibraryArgs -o $WriterElf
+    Check-Success
+    arm-none-eabi-objcopy -O binary --remove-section=.bootloader $WriterElf $WriterBin
+    Check-Success
+
+    # 3. Run it
+    if ($Install) {
+        Write-Host "$esc[94m[INSTALLING]$esc[0m Writing the module's flash via J-Link. Don't switch the module off..."
+    } else {
+        Write-Host "$esc[94m[CHECKING]$esc[0m Reading the module's flash via J-Link, without writing anything..."
+    }
+    Check-JLinkVoltage
+    if (Test-Path $FlashReport) { Remove-Item $FlashReport }
+
+    # The linker script puts report_t of flash_writer.c at 0x1006F000
+    $WriterCommands = Get-LoadCommands $WriterBin @(
+        "w4 0x1006F000, $([int][bool]$Install)", # The order: 1 = write
+        "w4 0x1006F004, 0",             # The result
+        "w4 0x1006F00C, 0"              # The address it's working on
+    )
+    $WriterCommands += @(
+        "exitonerror 0",                # Get the report in any case
+        "waithalt 300000",              # The program stops the CPU when it's done, after some seconds. This is the limit in ms
+        "h",
+        "exitonerror 1",
+        "savebin $(Get-JLinkPath $FlashReport), 0x1006F000, 0x18",
+        "q"
+    )
+    Write-Host "  Executing J-Link Commander..."
+    Invoke-JLink $WriterCommands
+    $Report = if (Test-Path $FlashReport) { [IO.File]::ReadAllBytes((Join-Path $PWD $FlashReport)) } # $LASTEXITCODE isn't 0 either if only the program didn't finish
+
+    # 4. What it has found. The numbers are the ones in flash_writer.c
+    $TryAgain = "Run it again. Until it works, the module may not start anything, but the J-Link can always connect."
+    if (-not $Report) {
+        Write-Host "$esc[91mERROR:$esc[0m The J-Link didn't get to the end, its last messages are above."
+        if ($Install) { Write-Host $TryAgain }
+        exit 1
+    }
+    $Result   = [BitConverter]::ToUInt32($Report, 4)
+    $Problems = [BitConverter]::ToUInt32($Report, 8)
+    $Address  = "0x{0:X6}" -f [BitConverter]::ToUInt32($Report, 12)
+
+    if ($Result -gt 1) { # Below that, it stopped somewhere on the way
+        $Facts = @(
+            @(1, ("Flash ID: {0:X2} {1:X2} {2:X2}" -f $Report[16..18]), "", ", that's another flash"),
+            @(2, ("Status registers of the flash: {0:X2} {1:X2}" -f $Report[19..20]), ", nothing is write-protected", ", it's write-protected"),
+            @(4, ("eFuse byte 211: {0:X2}" -f $Report[21]), ", the J-Link can connect after a start from the flash", ", the J-Link couldn't connect anymore after a start from the flash")
+        )
+        foreach ($Fact in $Facts) {
+            if ($Problems -band $Fact[0]) { Write-Host "  $esc[91m$($Fact[1])$($Fact[3])$esc[0m" } else { Write-Host "  $($Fact[1])$($Fact[2])" }
+        }
+    }
+
+    switch ($Result) {
+        2 { Write-Host "  The flash holds this build." }
+        3 { Write-Host "  The flash doesn't hold this build. The first difference is at $Address." }
+        4 { Write-Host "$esc[91mERROR:$esc[0m Nothing was written, because of what's in red above."; exit 1 }
+        5 { Write-Host "$esc[91mERROR:$esc[0m The flash ignored the first write, so nothing has changed. It must be protected in some other way."; exit 1 }
+        6 { Write-Host "$esc[91mERROR:$esc[0m The flash doesn't hold what was written. The first difference is at $Address. $TryAgain"; exit 1 }
+        default {
+            Write-Host "$esc[91mERROR:$esc[0m The program for the flash didn't finish (result $Result, address $Address)."
+            if ($Install) { Write-Host $TryAgain }
+            exit 1
+        }
+    }
+
+    if (-not $Install) {
+        Write-Host "$esc[32mCheck complete.$esc[0m The firmware is stopped now, switch the module off and on to start it again."
+        exit 0
+    }
+
+    # 5. Once more without that program: after a reset, the J-Link itself compares the flash with the files
+    Write-Host "  Comparing the flash with the files..."
+    Invoke-JLink ($ResetCommands + @(
+        "w4 0x40000230, 0x0000D3C4",    # REG_PESOC_CLK_CTRL (rtl8195a_peri_on.h): clocks, including the flash controller's
+        "w4 0x40000210, 0x00200113",    # REG_SOC_FUNC_EN: flash controller on
+        "w4 0x400002C0, 0x00110001",    # REG_CPU_PERIPHERAL_CTRL: pins of the flash on
+        "w4 0x40006008, 0x00000000",    # REG_SPIC_SSIENR (rtl8195a_spi_flash.h): plain reading, no interrupts, no DMA
+        "w4 0x4000602C, 0x00000000",    # REG_SPIC_IMR
+        "w4 0x40006010, 0x00000001",    # REG_SPIC_SER
+        "w4 0x40006014, 0x00000002",    # REG_SPIC_BAUDR
+        "w4 0x40006018, 0x00000000",    # REG_SPIC_TXFTLR
+        "w4 0x4000601C, 0x00000000",    # REG_SPIC_RXFTLR
+        "w4 0x4000604C, 0x00000000",    # REG_SPIC_DMACR
+        "verifybin $(Get-JLinkPath $FlashBootLoader), 0x98000000",
+        "verifybin $(Get-JLinkPath $FlashImage), 0x9800B000",
+        "q"
+    ))
+    Check-Success "Reading back"
+
+    Write-Host "$esc[32mInstallation successful!$esc[0m Switch the module off and on: from now on it starts this firmware by itself."
 }
