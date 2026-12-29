@@ -40,24 +40,31 @@ Then, use `curl` to send GET data:
 curl -X GET http://192.168.0.2 -d "PASSWORDsomething=test"
 ```
 
-## ⚡ Flashing the Firmware
+## ⚡ Running the Firmware
 
-To program the SAME53 MCU using a J-Link debugger, open your J-Link Commander (`JLinkExe`) from the project root directory and run the following commands. 
+The firmware runs from the RAM of the LG LCW-007 module (Realtek RTL8711AM). The flash isn't written: when the module loses its supply, LG's own firmware comes back.
 
-*Note: Because these use relative paths, you must launch J-Link from the root folder containing the `bin/` directory.*
+| J-Link pin | Module |
+|---|---|
+| 7 | SWDIO |
+| 9 | SWDCLK |
+| 4 | GND |
 
-**To flash the binary:**
-```text
-Connect
-loadbin bin/my_firmware.bin 0x00000000
-r
-g
+The J-Link's pin 1 (VTref) isn't wired, so it needs a fixed 3.3 V: run `VTREF 3300` once in J-Link Commander, then unplug the J-Link and plug it back in.
+
+**To build, load and start it:**
+```powershell
+powershell .\build.ps1 -Program
+```
+*Note: Without the first word, `cmd.exe` starts the script but drops its switches, so it would only build. PowerShell doesn't need it.*
+
+**To see its log:** J-Link only knows this chip as a generic Cortex-M3, so RTT Viewer has to be told that the RTT control block is at `0x1006F000`:
+```powershell
+JLinkRTTViewer.exe --device CORTEX-M3 --connection usb --interface swd --speed 1000 --rttaddr 0x1006F000 --autoconnect
 ```
 
-**Alternatively, to load the ELF file for debugging:**
-```text
-loadfile bin/my_firmware.elf
-```
+### Realtek's files
+`vendor/realtek/` isn't in this repository because Realtek marks its files as proprietary. They come unmodified from [ambiot/amb1_sdk](https://github.com/ambiot/amb1_sdk), commit `63d5484`, in the same folders as there. Only the ones that `build.ps1` compiles or links, and the headers they include, are needed.
 
 ## 📋 Known Issues & TODOs
 

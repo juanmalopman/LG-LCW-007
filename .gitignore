@@ -32,6 +32,12 @@ bin/
 # Custom folder to ignore.
 local/
 
+# Files of Realtek's SDK, marked as proprietary.
+vendor/
+
+# Copy of the module's original flash.
+backup/
+
 # Ignore contents of the temp tests folder.
 /tests/integration/temp/*
 !/tests/integration/temp/.gitkeep

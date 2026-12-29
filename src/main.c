@@ -4,38 +4,48 @@
 //
 
 #include "framework.h"
-#include "system_init.h"
+#include "FreeRTOS.h"
+#include "task.h"
 #include "rtt.h"
-#include "ethernet.h"
-#include "i2c.h"
 #include "tick.h"
-#include "gpio.h"
 #include "main.h"
+
+//
+// CONFIGURATION CONSTANTS
+//
+
+constexpr uint16_t main_task_stack = 512U; /* In words of 4 bytes, so 2 KB. */
+constexpr uint32_t main_task_priority = 1U; /* From 0, the idle task, to 10, the most urgent. */
 
 //
 // FORWARD DECLARATIONS
 //
 
+static void internal_main_task(void* parameters);
 static void internal_loop(void);
-static void internal_housekeeping(void);
 
 //
 // FUNCTIONS
 //
 
+// Realtek's start-up code calls it once clocks, RAM and interrupts are ready.
 int main(void)
 {
-	tick_setup(); /* Configure SysTick for 1ms interrupts */
-
-	gpio_setup(); /* Turn on LED on pin 25 */
-
 	rtt_setup(); /* Debugging rtt_console init */
 
-	ethernet_setup(); /* Set up GMAC */
+	// FreeRTOS only runs tasks, so the infinite loop has to be one.
+	xTaskCreate(internal_main_task, "main", main_task_stack, nullptr, main_task_priority, nullptr);
 
-	ethernet_check_link(); /* Check for connectivity */
+	vTaskStartScheduler(); /* Runs the tasks from here on. */
 
-	i2c_setup(); /* Set up I2C */
+	rtt_console("\nFreeRTOS had no memory left to start.");
+
+	while(true) { /* Wait */ }
+}
+
+static void internal_main_task(void* parameters)
+{
+	(void)parameters; /* FreeRTOS passes one to every task. */
 
 	while(true) { internal_loop(); }
 }
@@ -43,39 +53,12 @@ int main(void)
 // Infinite loop.
 static void internal_loop(void)
 {
-	static uint8_t update_ip_countdown = 10;
-	const uint32_t blink_interval = 1000;
-	const uint32_t blink_on_time = 4;
-	const uint32_t tcp_wait = 50;
+	static uint32_t counter = 0;
+	const uint32_t count_interval = 1000;
 
+	rtt_console("\nCounter: ");
+	rtt_console_number(counter);
+	counter++;
 
-	tick_delay(blink_on_time);
-
-	gpio_toggle_led();
-
-	tick_delay(tcp_wait);
-
-	tick_timer_t t;
-	tick_timer_start(&t, blink_interval - tcp_wait);
-	while(tick_timer_running(&t)) { internal_housekeeping(); }
-
-	gpio_toggle_led();
-
-	if (!update_ip_countdown--) ethernet_request_server_update(); /* Runs once per overflow */
-}
-
-
-// Takes care of any I2C update to connected devices.
-static void internal_housekeeping(void)
-{
-	if (i2c_lights_update_pending == true) { i2c_update_lights(); }
-
-	if (special_request_get == true)
-	{
-		special_request_get = false;
-
-		rtt_console("\nExecuting \"More\" button triggered action...");
-
-		// Do something you want to test, triggered by the More button.
-	}
+	tick_delay(count_interval);
 }

@@ -46,7 +46,7 @@ typedef struct
 // GLOBAL VARIABLES
 //
 
-__attribute__((section(".rtt_control_block"), used)) // Guarantee 0x20000000 address always thanks to linker script.
+__attribute__((section(".rtt_control_block"), used)) // Guarantee 0x1006F000 address always thanks to linker script.
 rtt_cfg_t buffers_cfg = { 0 };
 alignas(4)
 static char buffer_up[buffer_up_size];
@@ -82,14 +82,16 @@ void rtt_setup(void)
                 "\n"
                 "--------------------------\n"
                 "Juan Manuel Lopez Manzano\n"
-                "I2C-Lights-Controller (v3)\n"
-                "Feb 2026\n"
+                "LG-LCW-007-Bridge (v1)\n"
+                "Dec 2026\n"
                 "--------------------------\n" );
 }
 
 // Writes the circular buffer. If full, overwrites data.
 static void internal_write_circular_buffer(const char* s, uint32_t len)
 {
+  critical_section_enter(); // Several tasks write here.
+
   for (uint32_t i = 0; i < len; ++i)
   {
     buffer_up[buffers_cfg.buffer_up_desc[0].write_offset] = s[i];
@@ -108,6 +110,8 @@ static void internal_write_circular_buffer(const char* s, uint32_t len)
       }
     }
   }
+
+  critical_section_leave();
 }
 
 void rtt_console(const char* s)
