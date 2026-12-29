@@ -39,8 +39,8 @@ It began as a copy of a lights controller for the SAM E53. The coding standards,
     - Install it and repeat the test message.
 - [ ] **Whole Night:**
     - Keep one client connected for hours, with a message every minute.
-- [ ] **Failures:**
-    - Decide what the module does if the radio doesn't start or if the firmware crashes. Now it stops until it's switched off and on.
+- [x] **Failures:**
+    - The watchdog restarts the module 30 s after the firmware gets stuck or crashes. Tested on the module with an endless loop and with a crash.
 
 ## 🏁 Phase 4: Final Installation
 - [x] **Clean-Up:**

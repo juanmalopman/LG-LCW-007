@@ -92,6 +92,9 @@ JLinkRTTViewer.exe --device CORTEX-M3 --connection usb --interface swd --speed 1
 ```
 The module keeps the last 4 KB of the log until somebody reads it, so you can also connect later.
 
+### The watchdog
+If the radio doesn't start, or if the firmware gets stuck or crashes, the chip's watchdog restarts the module after 30 s. About 20 s later it's back in the network. After `-Program`, such a restart starts the version in the flash.
+
 ### How it starts
 The chip's ROM copies Realtek's boot loader from the flash into the RAM and starts it. The boot loader does the same with the firmware, so everything runs from RAM.
 
@@ -107,9 +110,6 @@ Before that, the ROM switches the debug port off, and the boot loader only switc
 `vendor/realtek/` isn't in this repository because Realtek marks its files as proprietary. They come unmodified from [ambiot/amb1_sdk](https://github.com/ambiot/amb1_sdk), commit `63d5484`, in the same folders as there. Only the ones that `build.ps1` compiles, links or installs, and the headers they include, are needed.
 
 ## 📋 Known Issues & TODOs
-
-### No Watchdog
-If the radio doesn't start, or if the firmware crashes, it stops until you switch the module off and on.
 
 ### No Password on the Port
 Everybody in your network can connect to the port and control the A/C.

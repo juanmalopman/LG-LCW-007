@@ -11,6 +11,7 @@
 #include "rtt.h"
 #include "tick.h"
 #include "uart.h"
+#include "watchdog.h"
 #include "wifi.h"
 #include "main.h"
 
@@ -37,6 +38,7 @@ static void internal_housekeeping(void);
 int main(void)
 {
 	rtt_setup(); /* Debugging rtt_console init */
+	watchdog_setup(); /* If anything gets stuck from here on, the module restarts by itself. */
 
 	// FreeRTOS only runs tasks, so the infinite loop has to be one.
 	xTaskCreate(internal_main_task, "main", main_task_stack, nullptr, main_task_priority, nullptr);
@@ -55,7 +57,7 @@ static void internal_main_task(void* parameters)
 
 	if (!wifi_setup())
 	{
-		rtt_console("\nNothing else to do without Wi-Fi. Switch the module off and on.");
+		rtt_console("\nNothing else to do without Wi-Fi. The watchdog restarts the module soon.");
 		while(true) { tick_delay(1000); }
 	}
 
@@ -67,6 +69,7 @@ static void internal_main_task(void* parameters)
 // Infinite loop.
 static void internal_loop(void)
 {
+	watchdog_feed();
 	wifi_check_link();
 	ethernet_check_link();
 	ethernet_process_frame(); /* Waits a moment for one, which also leaves time for the other tasks. */
