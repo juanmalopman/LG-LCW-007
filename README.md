@@ -1,14 +1,13 @@
 # LG LCW-007 Wi-Fi Bridge Firmware
 
-C firmware for the **LG LCW-007**, the Wi-Fi module inside LG air conditioners (Realtek **RTL8711AM**, a Cortex-M3 with Wi-Fi). It replaces LG's firmware: the module joins your network and passes every byte between a TCP client and the A/C, unchanged and both ways.
-
-It never parses, answers or generates A/C messages. The program at the other end of the connection does that.
+C firmware for the **LG LCW-007**, the Wi-Fi module inside LG air conditioners (Realtek **RTL8711AM**, a Cortex-M3 with Wi-Fi). It replaces LG's firmware: the module joins your network, and any browser or program there can read and control the A/C with plain HTTP requests. No cloud, no account and no app.
 
 ## ✨ Core Features
 
-* **Transparent Bridge:** TCP port 8888 on one side, the A/C's serial link (9600 baud, 8N1) on the other.
-* **Custom TCP/IP Stack:** Hand-written ARP, ping and TCP, without lwIP. Realtek's Wi-Fi library and FreeRTOS are only there for the radio.
-* **Joins Again by Itself:** If the network disappears, or isn't there yet at power-up, the module keeps trying until it's back.
+* **HTTP on One Side:** A single GET request sends the A/C a command and returns its whole state: temperatures, mode, fan, timers, power consumption and more.
+* **LG's Protocol on the Other:** The module greets the A/C over its serial link, acknowledges its messages, repeats what gets lost and always knows the latest values.
+* **Custom TCP/IP Stack:** Hand-written ARP, ping, TCP and HTTP, without lwIP. Realtek's Wi-Fi library and FreeRTOS are only there for the radio.
+* **Joins Again by Itself:** If the network disappears, or isn't there yet at power-up, the module keeps trying until it's back. If the firmware gets stuck, the watchdog restarts the module.
 * **One Script for Everything:** `build.ps1` compiles the firmware, tries it out in the module's RAM or installs it in the flash, all with a J-Link.
 
 ## 🏗️ Architecture & Coding Standards
@@ -23,9 +22,11 @@ The firmware strictly enforces:
 |---|---|
 | `src/main.c` | Start and infinite loop |
 | `src/wifi.c` | Joins the network and exchanges frames with Realtek's library |
-| `src/ethernet.c` | ARP, ping and TCP |
-| `src/bridge.c` | Passes the bytes between the client and the A/C |
-| `src/uart.c` | Serial link with the A/C |
+| `src/ethernet.c` | ARP, ping and TCP, for up to 8 clients at once |
+| `src/http.c` | Reads the requests and answers them |
+| `src/ac.c` | Talks with the A/C in LG's protocol |
+| `src/uart.c` | Serial link with the A/C (9600 baud, 8N1) |
+| `src/watchdog.c` | Restarts the module if the infinite loop stops |
 | `src/rtt.c` | Log |
 | `src/tick.c`, `src/critical_section.c` | Timers and protection from interrupts |
 | `src/wifi_stubs.c` | Functions that Realtek's library asks for and this firmware doesn't need |
@@ -37,8 +38,70 @@ Copy `secrets/secrets_example.h` to `secrets/secrets.h` and fill it in. Git igno
 * **Wi-Fi name and password:** The network has to be 2.4 GHz with WPA2.
 * **Device IP:** `192.168.0.2` by default. The module doesn't ask the router for an address, so use one that the router doesn't give to other devices.
 * **Port:** `8888` by default.
+* **Password for the requests:** `AAA` by default. Use only letters and digits, because it's part of an address.
 
-Any TCP client can connect there. Its bytes go to the A/C, and the A/C's bytes come back. There's only one client at a time: a new one replaces the one before. What the A/C sends while nobody is connected gets lost.
+## 🌡️ Controlling the A/C
+
+There's one kind of request. Right after the `?` comes the password, and right after the password what you want:
+
+| Request | What it does |
+|---|---|
+| `GET /?AAAZ` | Only asks for the state. The A/C doesn't notice |
+| `GET /?AAA1F7:1,1F9:0,1FA:6,1FE:44` | Sends the A/C a command: on, cool, fan at full speed, 22 °C |
+| `GET /?AAA1F7:0` | Switches it off |
+
+A command is a list of up to 16 values, separated by commas. Each one is the value's number in LG's protocol (3 hexadecimal digits), a colon and the value itself (decimal, up to 65535).
+
+The answer to all of them is the A/C's state in the same form, with every value that it has reported so far:
+```
+06C:1,1F7:1,1F9:0,1FA:6,1FD:48,1FE:44,20D:0,...
+```
+After a command, the answer comes once the A/C has reported what has changed, after about 0.3 s. **It always shows what the A/C is really doing.** If the A/C ignores a command, the answer comes after 1 s with the old values.
+
+If something goes wrong, there's a short text instead:
+
+| Status | Text | Reason |
+|---|---|---|
+| 400 | `Wrong command` | It doesn't look like the ones above. The A/C didn't get anything |
+| 400 | `Only GET /? works here`, `The request is too long` | It isn't one of the requests above |
+| 403 | `Wrong password` | |
+| 504 | `No connection to the A/C` | It has never answered, or not for a while |
+| 504 | `No answer from the A/C` | It has stopped answering during this command |
+
+### What you can change
+
+| Number | What it is | Values |
+|---|---|---|
+| `1F7` | Power | `1` on, `0` off |
+| `1F9` | Mode | `0` cool, `1` dry, `2` fan only, `4` heat, `6` auto |
+| `1FA` | Fan | `2` to `6` for the speeds F1 to F5, `8` for natural wind |
+| `1FE` | Target temperature | In half degrees: `44` is 22 °C. `0` in dry and fan only |
+| `321` | Vertical vane | `0` default, `1` to `6` fixed, `100` swing |
+| `323` | Jet | `1` on, `0` off |
+| `20D` | Energy saving | `1` on, `0` off. Only in cool |
+| `21F` | Light of the display | `1` on, `0` off |
+| `21A` | Sleep timer | Minutes until it switches off, up to 420. `0` for none |
+| `21B`, `21C` | Off timer, on timer | Minutes, up to 1440. `0` for none |
+
+### What you can only read
+
+| Number | What it is |
+|---|---|
+| `1FD` | Room temperature, in half degrees |
+| `06C` | `1` while it's cooling or heating |
+| `2B3`, `232` | Power in W, and energy in Wh since it was switched on |
+| `22A` | How hard the compressor works, `0` to `15` |
+| `2FB`, `331` | Target and actual speed of the fan, in 10 rpm |
+| `221` | Error code, `0` for none |
+
+### What the A/C expects
+* **Mode, fan and target temperature go together**, all three in the same command. It ignores them one by one.
+* **The target goes from 18 to 30 °C in cool, and from 16 to 30 °C in heat.** A lower one becomes the lowest one. With a higher one, the A/C ignores the whole command.
+* **To switch it on**, send the power first and those three behind it, like in the example above. Alone, `1F7:1` is ignored.
+* **It beeps at every command**, so don't repeat them. Asking for the state is silent.
+* **Jet** only works while it's on. It sets 18 °C and F5, and they stay like that after it.
+
+All of this was tested with one A/C. Others may have other values.
 
 ## 🔌 Wiring
 
@@ -68,11 +131,11 @@ Nothing in red should appear. Before the first installation, it says that the fl
 
 **2. Build the firmware and write it into the flash:**
 ```powershell
-.\build.ps1 -Install
+.\build.ps1 -Release -Install
 ```
-It refuses to write if the flash isn't the expected one, if part of it is write-protected, or if the J-Link couldn't connect anymore afterwards. At the end, it reads everything back and compares it.
+It refuses to write if the flash isn't the expected one, if part of it is write-protected, or if the J-Link couldn't connect anymore afterwards. At the end, it reads everything back, compares it and restarts the module.
 
-**3. Switch the module off and on.** From now on it starts this firmware by itself.
+**3. Ask for the state** in a browser, with your own address and password: `http://192.168.0.2:8888/?AAAZ`. The module needs up to 25 s to join the network.
 
 **If the installation gets interrupted**, run it again. The part that makes the flash start is written last. Without it, the chip waits with its debug port on, so the J-Link can connect.
 
@@ -90,7 +153,7 @@ J-Link only knows this chip as a generic Cortex-M3, so RTT Viewer has to be told
 ```powershell
 JLinkRTTViewer.exe --device CORTEX-M3 --connection usb --interface swd --speed 1000 --rttaddr 0x1006F000 --autoconnect
 ```
-The module keeps the last 4 KB of the log until somebody reads it, so you can also connect later.
+The module keeps the last 4 KB of the log until somebody reads it, so you can also connect later. It shows every message between the module and the A/C, and never the password.
 
 ### The watchdog
 If the radio doesn't start, or if the firmware gets stuck or crashes, the chip's watchdog restarts the module after 30 s. About 20 s later it's back in the network. After `-Program`, such a restart starts the version in the flash.
@@ -111,8 +174,11 @@ Before that, the ROM switches the debug port off, and the boot loader only switc
 
 ## 📋 Known Issues & TODOs
 
-### No Password on the Port
-Everybody in your network can connect to the port and control the A/C.
+### HTTP Isn't Encrypted
+Whoever can listen to the connection can read the password. Your own Wi-Fi is encrypted, but a request from outside your network travels in the open unless something like an HTTPS proxy is in between.
+
+### The First Request Can Take Longer
+A device that hasn't talked with the module for a while has to ask the whole network for its address first. Wi-Fi doesn't repeat such questions when they get lost, so that can take some seconds. After that, the state arrives within milliseconds.
 
 ---
 *For what's done, planned and out of scope, see `ROADMAP.md`.*
