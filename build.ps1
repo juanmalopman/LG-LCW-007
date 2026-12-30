@@ -147,7 +147,7 @@ function Check-JLinkVoltage {
 $ResetCommands = @(
     "connect",
     "h",
-    "w4 0x40002800, 0x00000000",    # Watchdog off (rtl8195a_wdt.h). LG's firmware uses it, and it would restart the chip while the CPU is stopped
+    "w4 0x40002800, 0x00000000",    # Watchdog off (rtl8195a_wdt.h). The firmware uses it, and it would restart the chip while the CPU is stopped
     "r",
     "r",                            # Twice: if the J-Link couldn't halt the CPU before, the first reset only reaches the CPU and not the rest of the chip
     "w4 0x40002800, 0x00000000",
@@ -476,7 +476,16 @@ if ($CheckFlash -or $Install) {
     }
 
     if (-not $Install) {
-        Write-Host "$esc[32mCheck complete.$esc[0m The firmware is stopped now, switch the module off and on to start it again."
+        # That program is still in the RAM. After a reset, the chip starts what's in its flash again
+        Invoke-JLink ($ResetCommands + @(
+            "w4 0x10000BDC, 0x00000000",    # The mark by which the chip's ROM recognises a boot loader in the RAM. With an empty flash, it would start the one that's left there
+            "w4 0x40000210, 0x00200113",    # REG_SOC_FUNC_EN, bit 27 = 0: start from the flash
+            "g",
+            "q"
+        ))
+        Check-Success "Restarting"
+
+        Write-Host "$esc[32mCheck complete.$esc[0m The module starts what's in its flash again."
         exit 0
     }
 
@@ -484,7 +493,7 @@ if ($CheckFlash -or $Install) {
     Write-Host "  Comparing the flash with the files..."
     Invoke-JLink ($ResetCommands + @(
         "w4 0x40000230, 0x0000D3C4",    # REG_PESOC_CLK_CTRL (rtl8195a_peri_on.h): clocks, including the flash controller's
-        "w4 0x40000210, 0x00200113",    # REG_SOC_FUNC_EN: flash controller on
+        "w4 0x40000210, 0x00200113",    # REG_SOC_FUNC_EN: flash controller on, and bit 27 = 0: start from the flash
         "w4 0x400002C0, 0x00110001",    # REG_CPU_PERIPHERAL_CTRL: pins of the flash on
         "w4 0x40006008, 0x00000000",    # REG_SPIC_SSIENR (rtl8195a_spi_flash.h): plain reading, no interrupts, no DMA
         "w4 0x4000602C, 0x00000000",    # REG_SPIC_IMR
@@ -495,9 +504,10 @@ if ($CheckFlash -or $Install) {
         "w4 0x4000604C, 0x00000000",    # REG_SPIC_DMACR
         "verifybin $(Get-JLinkPath $FlashBootLoader), 0x98000000",
         "verifybin $(Get-JLinkPath $FlashImage), 0x9800B000",
+        "g",                            # The CPU still waits at its first instruction
         "q"
     ))
     Check-Success "Reading back"
 
-    Write-Host "$esc[32mInstallation successful!$esc[0m Switch the module off and on: from now on it starts this firmware by itself."
+    Write-Host "$esc[32mInstallation successful!$esc[0m The module starts this firmware now, and by itself whenever it gets its supply."
 }
