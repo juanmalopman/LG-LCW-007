@@ -75,13 +75,13 @@ If something goes wrong, there's a short text instead:
 | `1F7` | Power | `1` on, `0` off |
 | `1F9` | Mode | `0` cool, `1` dry, `2` fan only, `4` heat, `6` auto |
 | `1FA` | Fan | `2` to `6` for the speeds F1 to F5, `8` for natural wind |
-| `1FE` | Target temperature | In half degrees: `44` is 22 °C. `0` in dry and fan only |
+| `1FE` | Target temperature | In half degrees: `44` is 22 °C. Dry and fan only don't use it |
 | `321` | Vertical vane | `0` default, `1` to `6` fixed, `100` swing |
-| `323` | Jet | `1` on, `0` off |
+| `323` | Jet | `1` on, `0` off. In heat, the A/C makes a `2` of the `1` |
 | `20D` | Energy saving | `1` on, `0` off. Only in cool |
 | `21F` | Light of the display | `1` on, `0` off |
-| `21A` | Sleep timer | Minutes until it switches off, up to 420. `0` for none |
-| `21B`, `21C` | Off timer, on timer | Minutes, up to 1440. `0` for none |
+| `21A` | Sleep timer | Minutes until it switches off, up to 420. `0` for none. It counts down |
+| `21B`, `21C` | Off timer, on timer | Minutes, up to 1440. `0` for none. They count down |
 
 ### What you can only read
 
@@ -96,10 +96,12 @@ If something goes wrong, there's a short text instead:
 
 ### What the A/C expects
 * **Mode, fan and target temperature go together**, all three in the same command. It ignores them one by one.
-* **The target goes from 18 to 30 °C in cool, and from 16 to 30 °C in heat.** A lower one becomes the lowest one. With a higher one, the A/C ignores the whole command.
-* **To switch it on**, send the power first and those three behind it, like in the example above. Alone, `1F7:1` is ignored.
+* **The target goes from 18 to 30 °C in cool and auto, and from 16 to 30 °C in heat.** A lower one becomes the lowest one. With a higher one, the A/C ignores the whole command.
+* **To switch it on**, send the power first and those three behind it, like in the example above. Alone, `1F7:1` is ignored. Without it, those three also switch the A/C on.
 * **It beeps at every command**, so don't repeat them. Asking for the state is silent.
-* **Jet** only works while it's on. It sets 18 °C and F5, and they stay like that after it.
+* **While it's off**, the light, the on timer and the off timer still work. It ignores the vane, the sleep timer, jet and energy saving.
+* **Jet** sets F5 and 18 °C (30 °C in heat), and they stay like that after it. To end it and get your own values back with one command, put its `0` first: `323:0,1F9:0,1FA:4,1FE:45`. In auto, jet also changes the mode to cool.
+* **Energy saving** raises a lower target to 22 °C. Changing to heat ends it.
 
 All of this was tested with one A/C. Others may have other values.
 
