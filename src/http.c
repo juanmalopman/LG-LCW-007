@@ -11,6 +11,7 @@
 #pragma GCC diagnostic pop
 #include "ac.h"
 #include "ethernet.h"
+#include "fan.h"
 #include "http.h"
 #include "led.h"
 #include "rtt.h"
@@ -21,6 +22,7 @@
 
 constexpr uint16_t http_line_size = 256U; /* The first line of a request, with a zero at the end. A command with 16 values and a password of 70 characters fit. */
 constexpr uint16_t http_head_size = 160U; /* Room in an answer for everything before its text. */
+constexpr uint16_t http_value_size = 16U; /* The same for each value, like ",3FF:4294967295" with a zero at the end. */
 
 //
 // TYPES
@@ -70,6 +72,7 @@ static void internal_process_request(uint8_t number);
 static bool internal_parse_command(request_t* request, const char* text);
 static const char* internal_skip(const char* text, const char* start);
 static void internal_answer_state(uint8_t number);
+static void internal_add_value(uint16_t number, uint32_t value);
 static void internal_answer(uint8_t number, const char* status, const char* text);
 static void internal_add(text_t* target, const char* text);
 static void internal_add_number(text_t* target, uint32_t number);
@@ -135,6 +138,13 @@ void http_process(void)
 		else if (!ac_is_connected()) { internal_answer(number, "504 Gateway Timeout", "No connection to the A/C"); }
 		else
 		{
+			request->field_count = fan_prepare_command(request->fields, request->field_count);
+			if (request->field_count == 0) /* It was only about the automatic fan, so the A/C has nothing to do. */
+			{
+				internal_answer_state(number);
+				continue;
+			}
+
 			ac_send_command(request->fields, request->field_count);
 			request->state = REQUEST_RUNNING;
 			next = (uint8_t)(number + 1U);
@@ -185,7 +195,7 @@ static void internal_process_request(uint8_t number)
 	else if (internal_parse_command(request, text))
 	{
 		request->state = REQUEST_WAITING;
-		led_flash(); /* For each command. Asking for the state doesn't count. */
+		led_flash(); /* For each command. Asking for the state doesn't count, and what fan.c changes by itself doesn't either. */
 	}
 	else { internal_answer(number, "400 Bad Request", "Wrong command"); }
 }
@@ -206,7 +216,7 @@ static bool internal_parse_command(request_t* request, const char* text)
 			else if (digit >= 'a' && digit <= 'f') { number = (uint16_t)(number * 16U + (uint16_t)(digit - 'a') + 10U); }
 			else { return false; }
 		}
-		if (number >= ac_fields || text[3] != ':') { return false; }
+		if ((number >= ac_fields && number != fan_auto_number) || text[3] != ':') { return false; }
 		text += 4;
 
 		uint32_t value = 0;
@@ -218,7 +228,7 @@ static bool internal_parse_command(request_t* request, const char* text)
 			digits++;
 			if (digits > 5 || value > UINT16_MAX) { return false; }
 		}
-		if (digits == 0) { return false; }
+		if (digits == 0 || (number == fan_auto_number && value > 1)) { return false; }
 
 		request->fields[request->field_count++] = (ac_field_t){ .number = number, .value = (uint16_t)value };
 
@@ -237,7 +247,7 @@ static const char* internal_skip(const char* text, const char* start)
 	return (strncmp(text, start, length) == 0) ? text + length : nullptr;
 }
 
-// All values that the A/C has sent so far, in the same form as a command.
+// All values that the A/C has sent so far and the automatic fan, in the same form as a command.
 static void internal_answer_state(uint8_t number)
 {
 	state.length = 0;
@@ -248,19 +258,28 @@ static void internal_answer_state(uint8_t number)
 		uint32_t value;
 		if (!ac_get_value(field, &value)) { continue; }
 
-		if (state.length + http_head_size + 16U > sizeof(answer.text))
+		if (state.length + http_head_size + 2U * http_value_size > sizeof(answer.text)) /* This one, and the automatic fan at the end. */
 		{
 			rtt_console("\nHTTP: There's no room for all of the A/C's values.");
 			break;
 		}
 
-		if (state.length > 0) { internal_add(&state, ","); }
-		const char digits[] = { "0123456789ABCDEF"[field >> 8], "0123456789ABCDEF"[(field >> 4) & 0x0FU], "0123456789ABCDEF"[field & 0x0FU], ':', '\0' };
-		internal_add(&state, digits);
-		internal_add_number(&state, value);
+		internal_add_value(field, value);
 	}
 
+	internal_add_value(fan_auto_number, fan_is_automatic() ? 1U : 0U);
+
 	internal_answer(number, "200 OK", state.text);
+}
+
+// Adds a value to the state.
+static void internal_add_value(uint16_t number, uint32_t value)
+{
+	if (state.length > 0) { internal_add(&state, ","); }
+
+	const char digits[] = { "0123456789ABCDEF"[number >> 8], "0123456789ABCDEF"[(number >> 4) & 0x0FU], "0123456789ABCDEF"[number & 0x0FU], ':', '\0' };
+	internal_add(&state, digits);
+	internal_add_number(&state, value);
 }
 
 // The headers are the same as in the lights controller, plus the length and the type of the text.

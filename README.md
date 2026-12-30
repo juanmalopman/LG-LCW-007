@@ -6,6 +6,7 @@ C firmware for the **LG LCW-007**, the Wi-Fi module inside LG air conditioners (
 
 * **HTTP on One Side:** A single GET request sends the A/C a command and returns its whole state: temperatures, mode, fan, timers, power consumption and more.
 * **LG's Protocol on the Other:** The module greets the A/C over its serial link, acknowledges its messages, repeats what gets lost and always knows the latest values.
+* **Automatic Fan:** If you want, the module picks the fan's speed by itself: fast while the room is far from the target, slow once it's there.
 * **Custom TCP/IP Stack:** Hand-written ARP, ping, TCP and HTTP, without lwIP. Realtek's Wi-Fi library and FreeRTOS are only there for the radio.
 * **Joins Again by Itself:** If the network disappears, or isn't there yet at power-up, the module keeps trying until it's back. If the firmware gets stuck, the watchdog restarts the module.
 * **One Script for Everything:** `build.ps1` compiles the firmware, tries it out in the module's RAM or installs it in the flash, all with a J-Link.
@@ -25,8 +26,9 @@ The firmware strictly enforces:
 | `src/ethernet.c` | ARP, ping and TCP, for up to 8 clients at once |
 | `src/http.c` | Reads the requests and answers them |
 | `src/ac.c` | Talks with the A/C in LG's protocol |
+| `src/fan.c` | Picks the fan's speed while it's automatic |
 | `src/uart.c` | Serial link with the A/C (9600 baud, 8N1) |
-| `src/led.c` | LED at `PB_3` of the chip: off, and it flashes once with every command |
+| `src/led.c` | LED at `PB_3` of the chip: off, and it flashes once with every command. The automatic fan's own changes don't count |
 | `src/watchdog.c` | Restarts the module if the infinite loop stops |
 | `src/rtt.c` | Log |
 | `src/tick.c`, `src/critical_section.c` | Timers and protection from interrupts |
@@ -53,9 +55,9 @@ There's one kind of request. Right after the `?` comes the password, and right a
 
 A command is a list of up to 16 values, separated by commas. Each one is the value's number in LG's protocol (3 hexadecimal digits), a colon and the value itself (decimal, up to 65535).
 
-The answer to all of them is the A/C's state in the same form, with every value that it has reported so far:
+The answer to all of them is the A/C's state in the same form, with every value that it has reported so far, and the [automatic fan](#the-automatic-fan) (`400`) at the end:
 ```
-06C:1,1F7:1,1F9:0,1FA:6,1FD:48,1FE:44,20D:0,...
+06C:1,1F7:1,1F9:0,1FA:6,1FD:48,1FE:44,20D:0,...,400:0
 ```
 After a command, the answer comes once the A/C has reported what has changed, after about 0.3 s. **It always shows what the A/C is really doing.** If the A/C ignores a command, the answer comes after 1 s with the old values.
 
@@ -83,6 +85,7 @@ If something goes wrong, there's a short text instead:
 | `21F` | Light of the display | `1` on, `0` off |
 | `21A` | Sleep timer | Minutes until it switches off, up to 420. `0` for none. It counts down |
 | `21B`, `21C` | Off timer, on timer | Minutes, up to 1440. `0` for none. They count down |
+| `400` | [Automatic fan](#the-automatic-fan) | `1` on, `0` off. It belongs to the module, the A/C doesn't know it |
 
 ### What you can only read
 
@@ -105,6 +108,27 @@ If something goes wrong, there's a short text instead:
 * **Energy saving** raises a lower target to 22 °C. Changing to heat ends it.
 
 All of this was tested with one A/C. Others may have other values.
+
+### The automatic fan
+None of the A/C's own speeds is automatic, so the module can take care of it. `GET /?AAA400:1` switches it on, also together with other values: with `1F9:0,1FA:6,1FE:44,400:1`, the module puts the right speed in the place of the `6`, so the A/C only beeps once. From then on, the speed follows how far the A/C still has to cool or heat:
+
+| Room and target | Speed when getting further apart | Speed when getting closer |
+|---|---|---|
+| At the target or past it | F1 | F1 |
+| 0.5 °C apart | F1 | F2 |
+| 1 °C | F2 | F3 |
+| 1.5 °C | F3 | F4 |
+| 2 °C | F4 | F4 |
+| 2.5 °C | F4 | F5 |
+| 3 °C or more | F5 | F5 |
+
+* **Past the target means too cold in cool and too warm in heat.** Then the room only needs time, so F1 is enough. In auto, the A/C goes for the target from both sides, so only the distance counts.
+* **The A/C beeps at each change**, so there are at least 2 minutes between two of them, and the two columns keep the speed from changing back and forth. After a new mode or target, it changes at once.
+* **Picking a speed ends it**, with the remote control or with a command that has `1FA` and no `400:1`. If the remote control changes something else at the same time, it goes on.
+* **It waits** while the A/C is off, in dry and fan only (they have no target) and during jet, and goes on by itself afterwards.
+* **It's off after a restart of the module**, and the fan keeps its last speed.
+
+There's no PID controller on purpose. The A/C already regulates the temperature with its compressor, and the fan only has 5 speeds and a sensor with steps of half a degree to go by.
 
 ## 🔌 Wiring
 
