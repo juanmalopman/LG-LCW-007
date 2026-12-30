@@ -12,6 +12,7 @@
 #include "ac.h"
 #include "ethernet.h"
 #include "http.h"
+#include "led.h"
 #include "rtt.h"
 
 //
@@ -181,7 +182,11 @@ static void internal_process_request(uint8_t number)
 		if (ac_is_connected()) { internal_answer_state(number); }
 		else { internal_answer(number, "504 Gateway Timeout", "No connection to the A/C"); }
 	}
-	else if (internal_parse_command(request, text)) { request->state = REQUEST_WAITING; }
+	else if (internal_parse_command(request, text))
+	{
+		request->state = REQUEST_WAITING;
+		led_flash(); /* For each command. Asking for the state doesn't count. */
+	}
 	else { internal_answer(number, "400 Bad Request", "Wrong command"); }
 }
 

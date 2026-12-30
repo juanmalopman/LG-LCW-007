@@ -26,6 +26,7 @@ The firmware strictly enforces:
 | `src/http.c` | Reads the requests and answers them |
 | `src/ac.c` | Talks with the A/C in LG's protocol |
 | `src/uart.c` | Serial link with the A/C (9600 baud, 8N1) |
+| `src/led.c` | LED at `PB_3` of the chip: off, and it flashes once with every command |
 | `src/watchdog.c` | Restarts the module if the infinite loop stops |
 | `src/rtt.c` | Log |
 | `src/tick.c`, `src/critical_section.c` | Timers and protection from interrupts |

@@ -9,6 +9,7 @@
 #include "ac.h"
 #include "ethernet.h"
 #include "http.h"
+#include "led.h"
 #include "rtt.h"
 #include "tick.h"
 #include "uart.h"
@@ -38,6 +39,7 @@ static void internal_housekeeping(void);
 // Realtek's start-up code calls it once clocks, RAM and interrupts are ready.
 int main(void)
 {
+	led_setup(); /* First, because the LED shines until then. */
 	rtt_setup(); /* Debugging rtt_console init */
 	watchdog_setup(); /* If anything gets stuck from here on, the module restarts by itself. */
 
@@ -77,6 +79,7 @@ static void internal_loop(void)
 	ethernet_check_clients();
 	ac_process();
 	http_process();
+	led_process();
 	uart_check_errors();
 	internal_housekeeping();
 }
