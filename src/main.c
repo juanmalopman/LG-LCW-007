@@ -6,8 +6,9 @@
 #include "framework.h"
 #include "FreeRTOS.h"
 #include "task.h"
-#include "bridge.h"
+#include "ac.h"
 #include "ethernet.h"
+#include "http.h"
 #include "rtt.h"
 #include "tick.h"
 #include "uart.h"
@@ -73,8 +74,9 @@ static void internal_loop(void)
 	wifi_check_link();
 	ethernet_check_link();
 	ethernet_process_frame(); /* Waits a moment for one, which also leaves time for the other tasks. */
-	ethernet_check_client();
-	bridge_process();
+	ethernet_check_clients();
+	ac_process();
+	http_process();
 	uart_check_errors();
 	internal_housekeeping();
 }

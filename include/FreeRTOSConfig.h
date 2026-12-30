@@ -23,7 +23,7 @@ extern uint32_t SystemCoreClock; /* CPU clock in Hz, measured by Realtek's start
 // Scheduler
 #define configUSE_PREEMPTION                         1
 #define configIDLE_SHOULD_YIELD                      0
-#define configUSE_TICKLESS_IDLE                      0       /* Never sleep: the client has to answer the A/C within 0.3 s. */
+#define configUSE_TICKLESS_IDLE                      0       /* Never sleep: the A/C wants its answers within 0.3 s. */
 #define configCPU_CLOCK_HZ                           ( SystemCoreClock )
 #define configTICK_RATE_HZ                           ( ( uint32_t ) 1000 ) /* 1 tick = 1 ms, tick.c relies on it. */
 #define configUSE_16_BIT_TICKS                       0

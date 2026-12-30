@@ -103,7 +103,7 @@ bool wifi_setup(void)
 		return false;
 	}
 
-	// The program at the other end has to answer within about 0.3 s, so the radio always stays on.
+	// Without its breaks to save power, the radio gets every request right away.
 	wext_disable_powersave(WLAN0_NAME);
 
 	rtt_console("\nWi-Fi: MAC ");

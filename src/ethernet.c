@@ -5,7 +5,7 @@
 #include <string.h>
 #include "framework.h"
 #include "secrets.h"
-#include "bridge.h"
+#include "http.h"
 #include "wifi.h"
 #include "ethernet.h"
 #include "rtt.h"
@@ -67,15 +67,17 @@ constexpr uint16_t ETH_TCP_OFF_WINDOW        = 14U; /* Window size */
 constexpr uint16_t ETH_TCP_OFF_CHECKSUM      = 16U; /* Checksum */
 constexpr uint16_t ETH_TCP_OFF_URGENT        = 18U; /* Urgent pointer */
 
-/* How long to wait for a received frame (ms). The main loop stands still meanwhile, and bridge.c has to notice when the A/C is quiet for 5 ms */
+/* How long to wait for a received frame (ms). The main loop stands still meanwhile, and the A/C wants its acknowledgements soon */
 constexpr uint32_t ETH_TIMEOUT_RX_MS         = 1U;
 
-/* What the client doesn't acknowledge is sent again after this time (ms). Many systems take up to 200 ms to acknowledge, and the slowest ping took 74 */
+/* What a client doesn't acknowledge is sent again after this time (ms). Many systems take up to 200 ms to acknowledge, and the slowest ping took 74 */
 constexpr uint32_t ETH_TCP_RETRY_MS          = 300U;
-constexpr uint8_t  ETH_TCP_RETRIES           = 40U;  /* After 12 s without an answer, the client is gone */
 
-/* A client that has filled the window hears about new room once it's this much (bytes). About half of the UART's send buffer */
-constexpr uint16_t ETH_TCP_WINDOW_STEP       = 1024U;
+/* From its SYN to the end, a client has this long (ms). The A/C needs 2 s at most for a command, and the rest is for lost packets */
+constexpr uint32_t ETH_TCP_LIFE_MS           = 10000U;
+
+constexpr uint16_t ETH_TCP_WINDOW            = 1460U; /* How much a client can send before we acknowledge it (bytes). Nothing waits here, so it's always the same */
+constexpr uint16_t ETH_TCP_SEGMENT_LEN       = 536U;  /* Most data in one packet (bytes). Every system has to accept IP packets of 576 (RFC 791), and 40 are headers */
 
 //
 // TYPES
@@ -89,12 +91,14 @@ typedef struct
     uint16_t port; /* Only with TCP */
 } remote_host_t;
 
+/* In the order in which a client goes through them */
 typedef enum
 {
     CLIENT_NONE,
     CLIENT_CONNECTING, /* Its SYN has got our SYN-ACK, and we wait for its ACK */
-    CLIENT_CONNECTED,
-    CLIENT_LEAVING     /* It has sent its FIN, and we wait for its ACK to ours */
+    CLIENT_CONNECTED,  /* It sends its request, or waits for the answer */
+    CLIENT_CLOSING,    /* The answer is on its way, and our FIN follows */
+    CLIENT_CLOSED      /* It has everything from us, FIN included. Only its own FIN is missing */
 } client_state_t;
 
 /* The bytes of a connection are numbered, separately in each direction. These numbers are the "seq" ones */
@@ -102,14 +106,17 @@ typedef struct
 {
     client_state_t state;
     remote_host_t  host;
-    uint32_t       seq_first;   /* First byte of its data */
-    uint32_t       seq_next;    /* Next byte that has to come from it. Everything before has arrived */
-    uint32_t       seq_limit;   /* First byte that it can't send yet, as far as it knows */
-    uint16_t       window;      /* How many bytes it has room for */
-    uint16_t       data_length; /* How much of client_data is in use */
-    uint16_t       in_flight;   /* How many bytes have been sent and not acknowledged. A SYN and a FIN count as one byte */
-    uint8_t        retries;
+    tick_timer_t   life_timer;               /* When it runs out, the client has to go */
     tick_timer_t   retry_timer;
+    uint32_t       seq_first;                /* First byte of its data */
+    uint32_t       seq_next;                 /* Next byte that has to come from it. Everything before has arrived */
+    uint32_t       seq_mcu;                  /* Our first byte that it hasn't acknowledged */
+    bool           has_finished;             /* Its FIN has arrived, so it won't send anything more */
+    bool           needs_ack;                /* It has sent something, and no packet has gone out since then */
+    uint16_t       window;                   /* How many bytes it has room for */
+    uint16_t       in_flight;                /* How many of our bytes have been sent and not acknowledged. A SYN and a FIN count as one byte */
+    uint16_t       data_length;              /* How much of data is in use */
+    uint8_t        data[ethernet_data_size]; /* The answer. It stays here until it's acknowledged, in case it has to be sent again */
 } client_t;
 
 //
@@ -122,36 +129,35 @@ static remote_host_t remote_host             = {0}; /* Sender of the frame that'
 static bool          ip_has_been_broadcasted = false;
 static uint32_t      ip_header_len           = 0U;
 
-static client_t      client                          = {0}; /* There's only one at a time */
-static uint8_t       client_data[ethernet_data_size] = {0}; /* Data for the client. It stays here until it's acknowledged, in case it has to be sent again */
-static uint32_t      seq_mcu                         = 0U;  /* Our first byte that the client hasn't acknowledged. A new connection goes on where the last one ended */
+static client_t      clients[ethernet_clients] = {0};
+static uint32_t      seq_new_client            = 0U; /* Where our numbers start for the next client */
 
 //
 // FORWARD DECLARATIONS
 //
 
-static bool     internal_send_frame(uint16_t length, const char *context);
-static void     internal_broadcast_static_ip(void);
-static void     internal_process_packet_ip(const uint8_t *buf, uint16_t length);
-static void     internal_process_packet_tcp(const uint8_t *buf, uint16_t length);
-static void     internal_process_tcp_syn(uint32_t seq);
-static void     internal_process_tcp_ack(uint32_t ack, uint16_t window);
-static void     internal_process_tcp_data(uint32_t seq, bool hasFin, const uint8_t *data, uint16_t dataLength);
-static bool     internal_is_from_client(void);
-static void     internal_forget_client(void);
-static void     internal_log_client(void);
-static void     internal_send_unacknowledged(uint16_t first);
-static void     internal_send_to_client(uint8_t flags, uint16_t first, uint16_t dataLength);
-static void     internal_send_tcp(const remote_host_t *host, uint8_t flags, uint32_t seq, uint32_t ack,
-                                  uint16_t window, const uint8_t *data, uint16_t dataLength);
-static void     internal_process_packet_arp(const uint8_t *buf, uint16_t length);
-static void     internal_process_packet_icmp(const uint8_t *buf, uint16_t length);
-static uint16_t internal_calculate_inet_checksum(uint32_t sum, const uint8_t *data, uint16_t length);
-static uint16_t internal_calculate_tcp_checksum(const uint8_t *frame, uint32_t tcpOffset, uint16_t tcpLen);
-static void     internal_build_eth_header(const uint8_t *dst_mac, uint16_t ethertype);
-static void     internal_build_ipv4_header(uint16_t total_ip_len, uint8_t protocol,
-                                            const uint8_t *src_ip, const uint8_t *dst_ip);
-
+static bool      internal_send_frame(uint16_t length, const char *context);
+static void      internal_broadcast_static_ip(void);
+static void      internal_process_packet_ip(const uint8_t *buf, uint16_t length);
+static void      internal_process_packet_tcp(const uint8_t *buf, uint16_t length);
+static void      internal_process_tcp_syn(client_t *client, uint32_t seq);
+static void      internal_process_tcp_ack(client_t *client, uint32_t ack, uint16_t window);
+static void      internal_process_tcp_data(client_t *client, uint32_t seq, bool hasFin, const uint8_t *data, uint16_t dataLength);
+static client_t *internal_find_client(void);
+static client_t *internal_get_place(void);
+static void      internal_forget_client(client_t *client);
+static void      internal_log_client(const char *text, const client_t *client);
+static void      internal_send_unacknowledged(client_t *client, uint16_t first);
+static void      internal_send_to_client(client_t *client, uint8_t flags, uint16_t first, uint16_t dataLength);
+static void      internal_send_tcp(const remote_host_t *host, uint8_t flags, uint32_t seq, uint32_t ack,
+                                   uint16_t window, const uint8_t *data, uint16_t dataLength);
+static void      internal_process_packet_arp(const uint8_t *buf, uint16_t length);
+static void      internal_process_packet_icmp(const uint8_t *buf, uint16_t length);
+static uint16_t  internal_calculate_inet_checksum(uint32_t sum, const uint8_t *data, uint16_t length);
+static uint16_t  internal_calculate_tcp_checksum(const uint8_t *frame, uint32_t tcpOffset, uint16_t tcpLen);
+static void      internal_build_eth_header(const uint8_t *dst_mac, uint16_t ethertype);
+static void      internal_build_ipv4_header(uint16_t total_ip_len, uint8_t protocol,
+                                             const uint8_t *src_ip, const uint8_t *dst_ip);
 //
 // FUNCTIONS
 //
@@ -417,16 +423,17 @@ static void internal_process_packet_tcp(const uint8_t *buf, uint16_t length)
     const uint8_t *data       = &buf[tcpOffset + tcpHeaderLength];
     uint16_t       dataLength = tcpLen - tcpHeaderLength;
 
-    uint8_t flags  = buf[tcpOffset + ETH_TCP_OFF_FLAGS] & ETH_TCP_FLAGS_Msk;
-    bool    hasFin = ((flags & ETH_TCP_FLAG_FIN) != 0U);
+    uint8_t   flags  = buf[tcpOffset + ETH_TCP_OFF_FLAGS] & ETH_TCP_FLAGS_Msk;
+    bool      hasFin = ((flags & ETH_TCP_FLAG_FIN) != 0U);
+    client_t *client = internal_find_client();
 
     if (flags == ETH_TCP_FLAG_SYN)
     {
-        internal_process_tcp_syn(seq);
+        internal_process_tcp_syn(client, seq);
     }
-    else if (!internal_is_from_client())
+    else if (client == nullptr)
     {
-        /* Maybe it was the client until the module was switched off, and it has to find out */
+        /* Maybe it was a client until the module restarted, and it has to find out */
         if ((flags & ETH_TCP_FLAG_RST) == 0U)
         {
             rtt_console("\nTCP: Packet from somebody who isn't connected. Sending a RST.");
@@ -435,228 +442,264 @@ static void internal_process_packet_tcp(const uint8_t *buf, uint16_t length)
     }
     else if ((flags & ETH_TCP_FLAG_RST) != 0U)
     {
-        if (seq == client.seq_next)
+        if (seq == client->seq_next)
         {
-            rtt_console("\nTCP: The client has cut the connection.");
-            internal_forget_client();
+            internal_log_client("cuts the connection.", client);
+            internal_forget_client(client);
         }
-        else { internal_send_to_client(ETH_TCP_FLAG_ACK, client.in_flight, 0U); } /* Too old or too new. If it's meant, it comes again with the number of this ACK */
+        else { internal_send_to_client(client, ETH_TCP_FLAG_ACK, client->in_flight, 0U); } /* Too old or too new. If it's meant, it comes again with the number of this ACK */
     }
     else if ((flags & ETH_TCP_FLAG_ACK) != 0U)
     {
-        internal_process_tcp_ack(ack, window);
+        internal_process_tcp_ack(client, ack, window);
 
-        if ((client.state == CLIENT_CONNECTED) || (client.state == CLIENT_LEAVING))
+        if (client->state >= CLIENT_CONNECTED)
         {
-            internal_process_tcp_data(seq, hasFin, data, dataLength);
+            internal_process_tcp_data(client, seq, hasFin, data, dataLength);
         }
     }
     else { /* Every packet after the SYN has an ACK. Ignore the others */ }
 }
 
 /*
- * Somebody wants to connect. There's only one client, so it replaces the one before.
+ * Somebody wants to connect. client is the one with the same address and port, if there is one.
  */
-static void internal_process_tcp_syn(uint32_t seq)
+static void internal_process_tcp_syn(client_t *client, uint32_t seq)
 {
-    if (internal_is_from_client() && ((seq + 1U) == client.seq_first))
+    if ((client != nullptr) && ((seq + 1U) == client->seq_first))
     {
         /* The same SYN again, because our answer is late or got lost */
-        if (client.state == CLIENT_CONNECTING) { internal_send_unacknowledged(0U); }
-        else { internal_send_to_client(ETH_TCP_FLAG_ACK, client.in_flight, 0U); }
+        if (client->state == CLIENT_CONNECTING) { internal_send_unacknowledged(client, 0U); }
+        else { internal_send_to_client(client, ETH_TCP_FLAG_ACK, client->in_flight, 0U); }
         return;
     }
 
-    if (client.state != CLIENT_NONE)
-    {
-        rtt_console("\nTCP: A new client replaces ");
-        internal_log_client();
+    if (client == nullptr) { client = internal_get_place(); }
 
-        if (!internal_is_from_client()) { internal_send_to_client(ETH_TCP_FLAG_RST_ACK, client.in_flight, 0U); }
-        internal_forget_client();
-    }
+    *client             = (client_t){0};
+    client->state       = CLIENT_CONNECTING;
+    client->host        = remote_host;
+    client->seq_first   = seq + 1U; /* The SYN counts as one byte */
+    client->seq_next    = client->seq_first;
+    client->seq_mcu     = seq_new_client;
+    seq_new_client     += ethernet_data_size + 2U; /* A SYN, the longest answer and a FIN. The next client can't use these numbers again */
+    tick_timer_start(&client->life_timer, ETH_TCP_LIFE_MS);
 
-    client.state     = CLIENT_CONNECTING;
-    client.host      = remote_host;
-    client.seq_first = seq + 1U; /* The SYN counts as one byte */
-    client.seq_next  = client.seq_first;
-
-    internal_send_unacknowledged(0U);
+    http_open((uint8_t)(client - clients));
+    internal_send_unacknowledged(client, 0U);
 }
 
 /*
- * Every packet of the client says which of our bytes it has, and how many more it has room for.
+ * Every packet of a client says which of our bytes it has, and how many more it has room for.
  */
-static void internal_process_tcp_ack(uint32_t ack, uint16_t window)
+static void internal_process_tcp_ack(client_t *client, uint32_t ack, uint16_t window)
 {
-    uint32_t acknowledged = ack - seq_mcu; /* An old packet makes it huge */
-    if (acknowledged > client.in_flight) { return; }
+    uint32_t acknowledged = ack - client->seq_mcu; /* An old packet makes it huge */
+    if (acknowledged > client->in_flight) { return; }
 
-    client.window  = window;
-    client.retries = 0U; /* It's still there */
+    client->window = window;
 
     if (acknowledged > 0U)
     {
-        seq_mcu          += acknowledged;
-        client.in_flight -= (uint16_t)acknowledged;
-        tick_timer_start(&client.retry_timer, ETH_TCP_RETRY_MS); /* The rest gets its full time again */
+        client->seq_mcu   += acknowledged;
+        client->in_flight -= (uint16_t)acknowledged;
+        tick_timer_start(&client->retry_timer, ETH_TCP_RETRY_MS); /* The rest gets its full time again */
 
-        if (client.state == CLIENT_CONNECTING)
+        if (client->state == CLIENT_CONNECTING)
         {
-            client.state = CLIENT_CONNECTED;
-            rtt_console("\nTCP: Connected to ");
-            internal_log_client();
+            client->state = CLIENT_CONNECTED;
+            internal_log_client("is connected.", client);
         }
-        else if (client.data_length > 0U)
+        else if (client->data_length > 0U)
         {
-            client.data_length -= (uint16_t)acknowledged;
-            memmove(client_data, &client_data[acknowledged], client.data_length);
+            client->data_length -= (uint16_t)acknowledged;
+            memmove(client->data, &client->data[acknowledged], client->data_length);
         }
         else
         {
-            internal_forget_client(); /* That was our FIN, so both sides are done */
+            client->state = CLIENT_CLOSED; /* That was our FIN */
+            if (client->has_finished) { internal_forget_client(client); }
             return;
         }
     }
 
-    internal_send_unacknowledged(client.in_flight); /* If something had to wait, it may be its turn now */
+    internal_send_unacknowledged(client, client->in_flight); /* If something had to wait, it may be its turn now */
 }
 
 /*
- * Pass the new bytes of the client to the A/C and acknowledge them.
- * The ones without room aren't acknowledged, so the client sends them again.
+ * Pass the new bytes of a client to http.c and acknowledge them.
  */
-static void internal_process_tcp_data(uint32_t seq, bool hasFin, const uint8_t *data, uint16_t dataLength)
+static void internal_process_tcp_data(client_t *client, uint32_t seq, bool hasFin, const uint8_t *data, uint16_t dataLength)
 {
-    uint32_t known = client.seq_next - seq; /* How many of these bytes have come before. If the ones before are missing, it's huge */
+    uint32_t known = client->seq_next - seq; /* How many of these bytes have come before. If the ones before are missing, it's huge */
 
     if ((known == 0U) && (dataLength == 0U) && !hasFin) { return; } /* Just an ACK, which needs no answer */
 
-    if ((client.state == CLIENT_CONNECTED) && (known <= dataLength))
+    client->needs_ack = true;
+
+    if (!client->has_finished && (known <= dataLength))
     {
         uint16_t newLength = dataLength - (uint16_t)known;
-        uint16_t taken     = bridge_send_to_ac(&data[known], newLength);
-        client.seq_next   += taken;
+        client->seq_next  += newLength;
 
-        if (hasFin && (taken == newLength))
+        if (hasFin)
         {
-            rtt_console("\nTCP: The client closes the connection.");
-            client.seq_next++; /* The FIN counts as one byte */
-            client.state = CLIENT_LEAVING;
+            client->seq_next++; /* The FIN counts as one byte */
+            client->has_finished = true;
         }
+
+        /* After the answer, nobody needs what still comes */
+        if (client->state == CLIENT_CONNECTED) { http_receive((uint8_t)(client - clients), &data[known], newLength, hasFin); }
     }
 
-    internal_send_to_client(ETH_TCP_FLAG_ACK, client.in_flight, 0U);
+    if (client->needs_ack) { internal_send_to_client(client, ETH_TCP_FLAG_ACK, client->in_flight, 0U); }
 
-    if (client.state == CLIENT_LEAVING) { internal_send_unacknowledged(client.in_flight); } /* Our FIN, once it has all of our data */
+    if ((client->state == CLIENT_CLOSED) && client->has_finished) { internal_forget_client(client); }
 }
 
 /*
- * Send again what the client doesn't acknowledge, and tell it when there's room for more of its data.
+ * Send again what the clients don't acknowledge, and drop the ones that take too long.
  */
-void ethernet_check_client(void)
+void ethernet_check_clients(void)
 {
-    if ((client.in_flight > 0U) && !tick_timer_running(&client.retry_timer))
+    for (uint32_t i = 0U; i < ethernet_clients; i++)
     {
-        if (client.retries == ETH_TCP_RETRIES)
+        client_t *client = &clients[i];
+        if (client->state == CLIENT_NONE) { continue; }
+
+        if (!tick_timer_running(&client->life_timer))
         {
-            rtt_console("\nTCP: No answer for too long. Dropping ");
-            internal_log_client();
-            internal_send_to_client(ETH_TCP_FLAG_RST_ACK, client.in_flight, 0U);
-            internal_forget_client();
-            return;
+            internal_log_client("takes too long. Dropping it.", client);
+            internal_send_to_client(client, ETH_TCP_FLAG_RST_ACK, client->in_flight, 0U);
+            internal_forget_client(client);
         }
-
-        client.retries++;
-        rtt_console("\nTCP: No answer from the client. Sending it again.");
-        internal_send_unacknowledged(0U);
+        else if ((client->in_flight > 0U) && !tick_timer_running(&client->retry_timer))
+        {
+            internal_log_client("doesn't answer. Sending it again.", client);
+            internal_send_unacknowledged(client, 0U);
+        }
+        else { /* Nothing to do for this one */ }
     }
-
-    /* The client only knows the room that our last packet has announced. If there's much more by now, it needs a new one */
-    uint32_t announced = client.seq_limit - client.seq_next;
-    if ((client.state == CLIENT_CONNECTED) && (bridge_get_free_space() >= (announced + ETH_TCP_WINDOW_STEP)))
-    {
-        internal_send_to_client(ETH_TCP_FLAG_ACK, client.in_flight, 0U);
-    }
-}
-
-bool ethernet_has_client(void)
-{
-    return (client.state == CLIENT_CONNECTED);
 }
 
 /*
- * Send data to the client.
- * Returns false if there's no room for it, because the client hasn't acknowledged enough of the data before.
+ * True from the moment a client is connected until it gets its answer.
  */
-bool ethernet_send(const uint8_t *data, uint16_t length)
+bool ethernet_is_waiting(uint8_t number)
 {
-    if ((client.state != CLIENT_CONNECTED) || (length > (sizeof(client_data) - client.data_length))) { return false; }
-
-    memcpy(&client_data[client.data_length], data, length);
-    client.data_length += length;
-    internal_send_unacknowledged(client.in_flight);
-
-    return true;
+    return (clients[number].state == CLIENT_CONNECTED);
 }
 
-static bool internal_is_from_client(void)
+/*
+ * Send a client its answer and close the connection. Without data, it only gets closed.
+ */
+void ethernet_answer(uint8_t number, const uint8_t *data, uint16_t length)
 {
-    return ((client.state != CLIENT_NONE)           &&
-            (remote_host.port == client.host.port) &&
-            (memcmp(remote_host.ip, client.host.ip, sizeof(client.host.ip)) == 0));
+    client_t *client = &clients[number];
+    if ((client->state != CLIENT_CONNECTED) || (length > sizeof(client->data))) { return; }
+
+    if (length > 0U) { memcpy(client->data, data, length); }
+    client->data_length = length;
+    client->state       = CLIENT_CLOSING;
+    internal_send_unacknowledged(client, 0U);
 }
 
-static void internal_forget_client(void)
+/*
+ * Returns the client that the frame comes from, or nullptr if it's somebody else.
+ */
+static client_t *internal_find_client(void)
 {
-    seq_mcu += client.in_flight; /* The next connection can't use these numbers again */
-    client   = (client_t){0};
+    for (uint32_t i = 0U; i < ethernet_clients; i++)
+    {
+        if ((clients[i].state != CLIENT_NONE)           &&
+            (clients[i].host.port == remote_host.port) &&
+            (memcmp(clients[i].host.ip, remote_host.ip, sizeof(remote_host.ip)) == 0))
+        {
+            return &clients[i];
+        }
+    }
+
+    return nullptr;
 }
 
-static void internal_log_client(void)
+/*
+ * Returns a free place for a new client. If there's none, the client that came first has to go.
+ */
+static client_t *internal_get_place(void)
 {
+    client_t *oldest = &clients[0U];
+
+    for (uint32_t i = 0U; i < ethernet_clients; i++)
+    {
+        if (clients[i].state == CLIENT_NONE) { return &clients[i]; }
+        if ((int32_t)(clients[i].life_timer - oldest->life_timer) < 0) { oldest = &clients[i]; } /* Signed, so it's also right when the ticks roll over */
+    }
+
+    internal_log_client("has to leave for a new one.", oldest);
+    internal_send_to_client(oldest, ETH_TCP_FLAG_RST_ACK, oldest->in_flight, 0U);
+    internal_forget_client(oldest);
+
+    return oldest;
+}
+
+static void internal_forget_client(client_t *client)
+{
+    client->state = CLIENT_NONE;
+}
+
+static void internal_log_client(const char *text, const client_t *client)
+{
+    rtt_console("\nTCP: ");
     for (uint32_t i = 0U; i < 4U; i++)
     {
-        rtt_console_number(client.host.ip[i]);
+        rtt_console_number(client->host.ip[i]);
         rtt_console((i < 3U) ? "." : ":");
     }
-    rtt_console_number(client.host.port);
+    rtt_console_number(client->host.port);
+    rtt_console(" ");
+    rtt_console(text);
 }
 
 /*
- * Send the client our SYN, our data or our FIN, in that order. Each one waits until the one before is acknowledged.
- * first is the byte to start from: client.in_flight for what's new, 0 for everything that isn't acknowledged.
+ * Send a client our SYN, our data or our FIN, in that order. Each one waits until the one before is acknowledged.
+ * first is the byte to start from: client->in_flight for what's new, 0 for everything that isn't acknowledged.
  */
-static void internal_send_unacknowledged(uint16_t first)
+static void internal_send_unacknowledged(client_t *client, uint16_t first)
 {
-    if (first == 0U) { tick_timer_start(&client.retry_timer, ETH_TCP_RETRY_MS); }
+    if (first == 0U) { tick_timer_start(&client->retry_timer, ETH_TCP_RETRY_MS); }
 
-    if (client.data_length > 0U)
+    if (client->data_length > 0U)
     {
         /* Without room at the other end, one byte goes out anyway. The answer to it says when there's room again */
-        uint16_t end = (client.window > 0U) ? client.window : 1U;
-        if (end > client.data_length) { end = client.data_length; }
+        uint16_t end = (client->window > 0U) ? client->window : 1U;
+        if (end > client->data_length) { end = client->data_length; }
 
-        if (end > first) { internal_send_to_client(ETH_TCP_FLAG_PSH_ACK, first, end - first); }
-        if (end > client.in_flight) { client.in_flight = end; }
+        while (first < end)
+        {
+            uint16_t length = end - first;
+            if (length > ETH_TCP_SEGMENT_LEN) { length = ETH_TCP_SEGMENT_LEN; }
+
+            internal_send_to_client(client, ETH_TCP_FLAG_PSH_ACK, first, length);
+            first += length;
+        }
+        if (end > client->in_flight) { client->in_flight = end; }
     }
-    else if ((client.state != CLIENT_CONNECTED) && (first == 0U))
+    else if (((client->state == CLIENT_CONNECTING) || (client->state == CLIENT_CLOSING)) && (first == 0U))
     {
-        internal_send_to_client((client.state == CLIENT_CONNECTING) ? ETH_TCP_FLAG_SYN_ACK : ETH_TCP_FLAG_FIN_ACK, 0U, 0U);
-        client.in_flight = 1U; /* Both count as one byte */
+        internal_send_to_client(client, (client->state == CLIENT_CONNECTING) ? ETH_TCP_FLAG_SYN_ACK : ETH_TCP_FLAG_FIN_ACK, 0U, 0U);
+        client->in_flight = 1U; /* Both count as one byte */
     }
     else { /* Nothing to send */ }
 }
 
 /*
- * Send the client one packet, with dataLength bytes of client_data from first on.
+ * Send a client one packet, with dataLength bytes of its answer from first on.
  */
-static void internal_send_to_client(uint8_t flags, uint16_t first, uint16_t dataLength)
+static void internal_send_to_client(client_t *client, uint8_t flags, uint16_t first, uint16_t dataLength)
 {
-    uint16_t window = bridge_get_free_space();
-    client.seq_limit = client.seq_next + window;
+    client->needs_ack = false; /* Every packet has one */
 
-    internal_send_tcp(&client.host, flags, seq_mcu + first, client.seq_next, window, &client_data[first], dataLength);
+    internal_send_tcp(&client->host, flags, client->seq_mcu + first, client->seq_next, ETH_TCP_WINDOW, &client->data[first], dataLength);
 }
 
 static void internal_send_tcp(const remote_host_t *host, uint8_t flags, uint32_t seq, uint32_t ack,

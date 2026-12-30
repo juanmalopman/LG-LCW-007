@@ -6,3 +6,5 @@ static constexpr char wifi_password[] = "PASSWORD";
 static uint8_t ip_mcu[4]  = {192, 168, 0, 2};
 // YOUR EMBEDED DEVICE RUNNING BRIDGE LISTENING PORT
 static uint16_t port_mcu = 8888;
+// PASSWORD FOR THE NETWORK API WHENEVER REQUESTS ARRIVE
+static constexpr char password[] = "AAA";
