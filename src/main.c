@@ -8,9 +8,9 @@
 #include "task.h"
 #include "ac.h"
 #include "ethernet.h"
-#include "fan.h"
 #include "http.h"
 #include "led.h"
+#include "regulator.h"
 #include "rtt.h"
 #include "tick.h"
 #include "uart.h"
@@ -80,7 +80,7 @@ static void internal_loop(void)
 	ethernet_check_clients();
 	ac_process();
 	http_process();
-	fan_process();
+	regulator_process();
 	led_process();
 	uart_check_errors();
 	internal_housekeeping();

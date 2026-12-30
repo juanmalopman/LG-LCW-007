@@ -11,9 +11,9 @@
 #pragma GCC diagnostic pop
 #include "ac.h"
 #include "ethernet.h"
-#include "fan.h"
 #include "http.h"
 #include "led.h"
+#include "regulator.h"
 #include "rtt.h"
 
 //
@@ -138,8 +138,8 @@ void http_process(void)
 		else if (!ac_is_connected()) { internal_answer(number, "504 Gateway Timeout", "No connection to the A/C"); }
 		else
 		{
-			request->field_count = fan_prepare_command(request->fields, request->field_count);
-			if (request->field_count == 0) /* It was only about the automatic fan, so the A/C has nothing to do. */
+			request->field_count = regulator_prepare_command(request->fields, request->field_count);
+			if (request->field_count == 0) /* It was only about the module, so the A/C has nothing to do. */
 			{
 				internal_answer_state(number);
 				continue;
@@ -195,7 +195,7 @@ static void internal_process_request(uint8_t number)
 	else if (internal_parse_command(request, text))
 	{
 		request->state = REQUEST_WAITING;
-		led_flash(); /* For each command. Asking for the state doesn't count, and what fan.c changes by itself doesn't either. */
+		led_flash(); /* For each command. Asking for the state doesn't count, and what regulator.c changes by itself doesn't either. */
 	}
 	else { internal_answer(number, "400 Bad Request", "Wrong command"); }
 }
@@ -216,7 +216,8 @@ static bool internal_parse_command(request_t* request, const char* text)
 			else if (digit >= 'a' && digit <= 'f') { number = (uint16_t)(number * 16U + (uint16_t)(digit - 'a') + 10U); }
 			else { return false; }
 		}
-		if ((number >= ac_fields && number != fan_auto_number) || text[3] != ':') { return false; }
+		const bool is_switch = (number == regulator_fan_number || number == regulator_exact_number); /* The module's own ones. */
+		if ((number >= ac_fields && !is_switch) || text[3] != ':') { return false; }
 		text += 4;
 
 		uint32_t value = 0;
@@ -228,7 +229,7 @@ static bool internal_parse_command(request_t* request, const char* text)
 			digits++;
 			if (digits > 5 || value > UINT16_MAX) { return false; }
 		}
-		if (digits == 0 || (number == fan_auto_number && value > 1)) { return false; }
+		if (digits == 0 || (is_switch && value > 1)) { return false; }
 
 		request->fields[request->field_count++] = (ac_field_t){ .number = number, .value = (uint16_t)value };
 
@@ -247,7 +248,7 @@ static const char* internal_skip(const char* text, const char* start)
 	return (strncmp(text, start, length) == 0) ? text + length : nullptr;
 }
 
-// All values that the A/C has sent so far and the automatic fan, in the same form as a command.
+// All values that the A/C has sent so far and the module's own ones, in the same form as a command.
 static void internal_answer_state(uint8_t number)
 {
 	state.length = 0;
@@ -256,9 +257,9 @@ static void internal_answer_state(uint8_t number)
 	for (uint16_t field = 0; field < ac_fields; field++)
 	{
 		uint32_t value;
-		if (!ac_get_value(field, &value)) { continue; }
+		if (!regulator_get_value(field, &value)) { continue; }
 
-		if (state.length + http_head_size + 2U * http_value_size > sizeof(answer.text)) /* This one, and the automatic fan at the end. */
+		if (state.length + http_head_size + (1U + regulator_own_fields) * http_value_size > sizeof(answer.text)) /* This one, and the module's own ones at the end. */
 		{
 			rtt_console("\nHTTP: There's no room for all of the A/C's values.");
 			break;
@@ -267,7 +268,11 @@ static void internal_answer_state(uint8_t number)
 		internal_add_value(field, value);
 	}
 
-	internal_add_value(fan_auto_number, fan_is_automatic() ? 1U : 0U);
+	for (uint16_t field = ac_fields; field < ac_fields + regulator_own_fields; field++)
+	{
+		uint32_t value;
+		if (regulator_get_value(field, &value)) { internal_add_value(field, value); }
+	}
 
 	internal_answer(number, "200 OK", state.text);
 }

@@ -7,7 +7,7 @@ It began as a copy of a lights controller for the SAM E53. The coding standards,
 
 ## ⛔ Scope & Non-Goals
 *   **Platform:** Only the LG LCW-007 (Realtek RTL8711AM). No effort will be made to port this firmware to other modules.
-*   **LG's Protocol:** The firmware takes care of the link with the A/C, and passes values on by their number. What they mean and which ones make sense together is up to the program that asks. The automatic fan is the only exception.
+*   **LG's Protocol:** The firmware takes care of the link with the A/C, and passes values on by their number. What they mean and which ones make sense together is up to the program that asks. The automatic fan and the exact target are the only exceptions.
 *   **HTTP:** One kind of GET request and no pages. No HTTPS either.
 *   **Network:** One WPA2 network and one fixed IP address, both written in the code. No DHCP and no setup page.
 *   **OTA Updates:** No Over-The-Air (OTA) updates are planned. New versions are installed with a J-Link.
@@ -37,6 +37,8 @@ It began as a copy of a lights controller for the SAM E53. The coding standards,
     - Commands and state in a single GET request with a password, for up to 8 clients at once. Tested with the A/C: all modes, fan, temperature, vane, jet, light, energy saving and timers.
 - [x] **Automatic Fan:**
     - The module picks the fan's speed from the room temperature and the target. The A/C's remote control hasn't been tried with it yet.
+- [x] **Exact Target:**
+    - The module keeps the A/C from going past the target, by giving it other ones. The remote control hasn't been tried with it either, and nobody has watched it for hours in winter.
 
 ## 🚧 Phase 4: Robustness (Current Focus)
 *Goal: Leave it alone for months.*
